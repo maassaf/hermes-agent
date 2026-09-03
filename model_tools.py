@@ -22,7 +22,7 @@ from tools.registry import (
     registry, tool_error)
 from tools.registry import _MAX_TOOL_ERROR_CHARS as _TOOL_ERROR_MAX_LEN
 from toolsets import resolve_toolset, validate_toolset
-from tools.arg_coercion import coerce_tool_args
+from tools.arg_coercion import coerce_tool_args, project_tool_args
 from tools.context import CallIds
 # A process that started on a release up to v0.23.5 keeps the modules it has loaded after an update;
 # their functions import these two names from this file. Remove at v0.27.0.
@@ -595,43 +595,6 @@ def _sanitize_tool_error(error_msg: str) -> str:
     return f"[TOOL_ERROR] {sanitized}"
 
 
-
-def project_tool_args(tool_name: str, args: Dict[str, Any]) -> Dict[str, Any]:
-    """Strip arguments not declared in the tool's registered schema.
-
-    Prevents hidden control-plane parameters (e.g. ``force`` on the terminal
-    tool) from reaching handlers when the model includes them in the tool
-    call arguments.  Schemas that explicitly set ``additionalProperties: true``
-    on the top-level parameters object are respected — unknown arguments are
-    preserved for tools that intentionally accept them.
-    """
-    if not args or not isinstance(args, dict):
-        return args
-
-    schema = registry.get_schema(tool_name)
-    if not schema:
-        return args
-
-    params = schema.get("parameters") or {}
-    properties = params.get("properties")
-    if not properties:
-        return args
-
-    # JSON Schema: missing additionalProperties defaults to True (allow extra).
-    # Only strip when a schema explicitly forbids them.
-    if params.get("additionalProperties") is not False:
-        return args
-
-    declared = set(properties.keys())
-    unknown = set(args.keys()) - declared
-    if not unknown:
-        return args
-
-    logger.warning(
-        "project_tool_args: stripped unknown arguments for %s: %s",
-        tool_name, ", ".join(sorted(unknown)),
-    )
-    return {k: v for k, v in args.items() if k in declared}
 def _tool_result_observer_fields(tool_name: str, result: Any) -> tuple[str, Optional[str], Optional[str]]:
     """Derive (status, error_type, error_message) from a tool result for observer hooks."""
     try:
