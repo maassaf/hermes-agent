@@ -22,7 +22,7 @@ from tools.registry import (
     registry, tool_error)
 from tools.registry import _MAX_TOOL_ERROR_CHARS as _TOOL_ERROR_MAX_LEN
 from toolsets import resolve_toolset, validate_toolset
-from tools.arg_coercion import coerce_tool_args, project_tool_args
+from tools.arg_coercion import coerce_tool_args
 from tools.context import CallIds
 # A process that started on a release up to v0.23.5 keeps the modules it has loaded after an update;
 # their functions import these two names from this file. Remove at v0.27.0.
