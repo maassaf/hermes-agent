@@ -1801,6 +1801,7 @@ def create_job(
     interpreter: Optional[str] = None,
     timezone: Optional[str] = None,
     grace_minutes: Optional[int] = None,
+    read_only: bool = False,
     wrap_response: Optional[bool] = None,
 ) -> dict[str, Any]:
     """Create a new cron job and return the stored record.
@@ -1871,6 +1872,7 @@ def create_job(
         "base_url": f["base_url"],
         "script": f["script"],
         "no_agent": f["no_agent"],
+        "read_only": bool(read_only),
         "monitor_script": f["monitor_script"],
         "monitor_url": f["monitor_url"],
         "monitor_state": None,
