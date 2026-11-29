@@ -36,7 +36,25 @@ def _bot_chat_tip(home: Path) -> str | None:
         return None
     with open_persistence_reader(home) as store:
         row = store.sessions.get_by_title('Bot Chat')
-        return store.lineage.tip(row.session_id) if row else None
+        if row is None:
+            return None
+        # An older local /new kept the canonical title on its ended predecessor,
+        # while atomically advancing the creation receipt and route to a reset
+        # successor. Compression-only lineage.tip cannot cross that reset edge.
+        # Pin the receipt's current target only for the titled row's *own* bound
+        # lineage; an unrelated title holder or unbound legacy chat stays on the
+        # existing path and cannot borrow another session's route.
+        owner = row.chat_id or row.session_id
+        if str(owner).startswith('local-'):
+            marks = store.bindings.binding_marks(owner, lineage_of=row.session_id)
+            if marks.policy:
+                if marks.lineage_owner != owner:
+                    raise ValueError('Bot Chat title holder has a mismatched local binding')
+                receipt = store.bindings.receipt(owner)
+                if row.session_id not in receipt.lineage:
+                    raise ValueError('Bot Chat title holder is outside its bound lineage')
+                return receipt.current_target
+        return store.lineage.tip(row.session_id)
 
 
 def find_canonical_live_owner(profile_home: Path | str) -> dict[str, Any] | None:

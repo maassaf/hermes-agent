@@ -48,6 +48,50 @@ async def _deliver(authority, key, connection=None):
                                                        message='cron beat', **({'session_id': pinned} if pinned else {})))
 
 
+@pytest.mark.asyncio
+async def test_existing_reset_orphan_pins_bound_successor_without_replaying_predecessor(headless):
+    """An older reset left Bot Chat on the ended root, but route and receipt point at the child."""
+    from tests.waiting import async_wait_until
+    db = headless.authority.persistence
+    first = await _deliver(headless.authority, 'a')
+    root = first['session_id']
+    await async_wait_until(lambda: len(headless.executed) == 1, timeout=10, interval=.05)
+    receipt = db.bindings.receipt(root)
+    child = 'bot-chat-reset-successor'
+    db.bindings.reset_target(epoch=headless.authority.epoch, parent_session_id=root,
+                             entry=dict(receipt.entry, session_id=child))
+    assert session_row(db, root)['title'] == 'Bot Chat'
+    assert session_row(db, root)['end_reason'] == 'session_reset'
+    assert db.bindings.receipt(root).current_target == child
+    second = await _deliver(headless.authority, 'b')
+    assert second['session_id'] == root, second  # the FIFO's logical owner stays stable
+    await async_wait_until(lambda: len(headless.executed) == 2, timeout=10, interval=.05)
+    assert [sid for sid, _, _ in headless.executed] == [root, root]
+    assert db.bindings.receipt(root).current_target == child
+    assert session_row(db, root)['end_reason'] == 'session_reset'
+    retry = await _deliver(headless.authority, 'b')
+    assert retry['delivery_id'] == second['delivery_id']
+    assert len(headless.executed) == 2
+
+
+@pytest.mark.asyncio
+async def test_deliberately_archived_reset_bot_chat_is_not_pinned_to_its_old_successor(headless):
+    from persistence_assembly import store_location
+    from tools.bot_live_delivery import _bot_chat_tip
+    db = headless.authority.persistence
+    root = (await _deliver(headless.authority, 'a'))['session_id']
+    receipt = db.bindings.receipt(root)
+    db.bindings.reset_target(epoch=headless.authority.epoch, parent_session_id=root,
+                             entry=dict(receipt.entry, session_id='archived-successor'))
+    db.sessions.set_archived(root, True)
+    location = store_location(db.scope)
+    assert location is not None
+    home = location.parent.resolve()
+    assert _bot_chat_tip(home) is None
+    assert db.sessions.get_by_title('Bot Chat') is None
+    assert db.bindings.receipt(root).current_target == 'archived-successor'
+
+
 @pytest.mark.parametrize('column, value', [
     ('session_key', 'agent:main:tui:dm:stale'),   # route left by a crash, never bound
     ('profile_name', 'another-profile'),          # stamped by another profile
