@@ -8,6 +8,9 @@ const PROMPT = '[data-slot="aui_user-message-root"]'
 // descendant on each write. See the @property block there before changing it.
 const CLIP = '--sticky-prompt-clip'
 
+// For scrollTop writes after layout, whose scroll event re-clips only next frame.
+export const STICKY_PROMPT_CLIP_REMEASURE_EVENT = 'hermes:sticky-prompt-clip-remeasure'
+
 interface StickyPromptClipOptions {
   contentRef: RefObject<HTMLElement | null>
   scrollRef: RefObject<HTMLElement | null>
@@ -53,6 +56,7 @@ function observeStickyPromptClip(viewport: HTMLElement, content: HTMLElement) {
   let frame = 0
 
   const measure = () => {
+    cancelAnimationFrame(frame)
     frame = 0
     const viewportTop = viewport.getBoundingClientRect().top
     const next = new Map<HTMLElement, number>()
@@ -69,9 +73,11 @@ function observeStickyPromptClip(viewport: HTMLElement, content: HTMLElement) {
       }
 
       const promptRect = prompt.getBoundingClientRect()
-      const stickyTop = Number.parseFloat(getComputedStyle(prompt).top) || 0
+      const { position, top } = getComputedStyle(prompt)
+      const stickyTop = Number.parseFloat(top) || 0
 
-      if (promptRect.top > viewportTop + stickyTop + 1 || promptRect.bottom <= viewportTop) {
+      // Agent deliveries and process notes share the slot and its top inset, but are not sticky.
+      if (position !== 'sticky' || promptRect.top > viewportTop + stickyTop + 1 || promptRect.bottom <= viewportTop) {
         continue
       }
 
@@ -148,7 +154,9 @@ function observeStickyPromptClip(viewport: HTMLElement, content: HTMLElement) {
     }
   }
 
-  const sizes = new ResizeObserver(schedule)
+  // Measure in the delivery, before paint: a resize can clamp scrollTop. Clip
+  // writes change no observed size, so this cannot loop.
+  const sizes = new ResizeObserver(measure)
 
   const intersections = new IntersectionObserver(
     entries => {
@@ -201,18 +209,19 @@ function observeStickyPromptClip(viewport: HTMLElement, content: HTMLElement) {
       }
     }
 
-    cancelAnimationFrame(frame)
     measure()
   }
 
   sizes.observe(viewport)
   sizes.observe(content)
   viewport.addEventListener('scroll', schedule, { passive: true })
+  viewport.addEventListener(STICKY_PROMPT_CLIP_REMEASURE_EVENT, measure)
 
   const dispose = () => {
     intersections.disconnect()
     sizes.disconnect()
     viewport.removeEventListener('scroll', schedule)
+    viewport.removeEventListener(STICKY_PROMPT_CLIP_REMEASURE_EVENT, measure)
     cancelAnimationFrame(frame)
 
     for (const element of clipped) {
