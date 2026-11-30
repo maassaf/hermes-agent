@@ -11,6 +11,7 @@ import logging
 import threading
 import time
 from dataclasses import dataclass, field
+from enum import Enum, auto
 from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -44,6 +45,10 @@ TEXT_NO_PENDING = "no_pending"
 SKIP_WORD = "skip"
 SKIPPED = "\x00skipped"
 CANCELLED = "\x00cancelled"
+
+
+class _LegacySessionKey(Enum):
+    OMITTED = auto()
 
 
 def register(clarify_id: str, session_key: str, question: str, choices: Optional[list[str]],
@@ -105,16 +110,20 @@ def wait_for_response(clarify_id: str, timeout: float) -> Optional[str]:
 
 
 def resolve_gateway_clarify(
-    clarify_id: str, response: str, *, session_key: Optional[str] = None,
+    clarify_id: str, response: str, *,
+    session_key: str | None | _LegacySessionKey = _LegacySessionKey.OMITTED,
 ) -> bool:
-    """Resolve only for the caller's owning session; an ID alone is not authority.
+    """Resolve a pending answer; return False for an expired or already settled prompt.
 
-    Adapters pass the key retained from ``send_clarify``, never copied from
-    the registered entry. Missing/mismatched keys and spent IDs return False.
+    Pass the key retained from ``send_clarify`` to enforce session ownership.
+    An explicitly empty or mismatched key fails. The documented two-argument
+    call remains available to existing plugins that authorize answers themselves.
     """
     with _lock:
         entry = _entries.get(clarify_id)
-        if not session_key or entry is None or entry.session_key != session_key or entry.event.is_set():
+        if entry is None or entry.event.is_set():
+            return False
+        if session_key is not _LegacySessionKey.OMITTED and (not session_key or entry.session_key != session_key):
             return False
         entry.response = str(response) if response is not None else ""
         entry.event.set()
