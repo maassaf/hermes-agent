@@ -41,7 +41,7 @@ import type { UninstallSectionTranslations } from './types_uninstall_section'
 import type { UpdateChannelCopy } from './types_update_channel'
 
 /** The locales compiled into the app (`TRANSLATIONS`). */
-export type BundledLocale = 'en' | 'zh' | 'zh-hant' | 'ja' | 'ar' | 'ru' | 'fr' | 'de' | 'es'
+export type BundledLocale = 'en' | 'zh' | 'zh-hant' | 'ja' | 'ar' | 'ru' | 'fr' | 'de' | 'es' | 'pt'
 
 /** Any language id the app can render: a bundled locale, or one a plugin /
  *  the backend registered at runtime (`registerAppLocale`). Lowercase
@@ -2298,20 +2298,6 @@ export interface Translations extends NoticeTranslations {
   }
 
   messaging: {
-    catalog: {
-      sectionTitle: string
-      badges: { official: string; verified: string }
-      notInstalled: string
-      intro: (name: string) => string
-      disclosure: string
-      install: string
-      installing: string
-      installed: (name: string) => string
-      installedDetail: string
-      installFailed: (name: string) => string
-      lazyOff: string
-      runCommand: string
-    }
     search: string
     statusFilter: Record<'all' | 'bad' | 'good' | 'muted' | 'warn', string>
     loading: string
@@ -3622,8 +3608,6 @@ export interface Translations extends NoticeTranslations {
       messagingPlatforms: string
     }
     approvalMode: {
-      perProfile: string
-      perProfileDescription: string
       title: string
       ariaLabel: (mode: string) => string
       manual: string
