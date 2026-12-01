@@ -32,6 +32,7 @@ from tools.approval_home_fold import _rewrite_resolved_hermes_home, _rewrite_res
 from tools.approval_shell_tokens import _shell_tokens_with_spans
 from tools.approval_windows_hardline import whatif_preview_is_real, windows_hardline_patterns, windows_whatif_strict_patterns
 from tools.approval_applescript import OSASCRIPT_OPAQUE_DESCRIPTION, OSASCRIPT_RISKY_DESCRIPTION, classify_osascript
+from tools.approval_quoted_args import unquoted_literal_variant
 from tools.approval_quoted_newlines import _mask_quoted_newlines
 from tools.approval_variation_selectors import _EMOJI_RANGE, _HIDDEN_VARIATION_SELECTOR_RE
 from tools.approval_wmic import WmicShadowDeleteMatcher
@@ -1686,12 +1687,11 @@ def _single_command_detection_variants(
     faithful = _normalize_command_for_detection(_mark_command_starts(_mask_quoted_newlines(command), marker=" \n"))
     if fresh(faithful):
         yield faithful
-    # An escaped separator is literal text inside its word (`git push -o ci\;skip -f`), but
-    # normalization strips the backslash and leaves a real `;` that ends a segment-bounded match.
-    # The same holds for an escaped space or quote inside an option value (`git -C my\\ repo push -f`).
+    # An escaped separator/space/quote is literal text inside its word (`git push -o ci\;skip -f`), but normalization
+    # strips the backslash and leaves a real `;` that ends a segment-bounded match (`git -C my\\ repo push -f` too).
     joined = _join_escaped_word_chars(command)
-    if joined != command and fresh(variant := _normalize_command_for_detection(_mask_quoted_newlines(joined))):
-        yield variant
+    joined = _normalize_command_for_detection(_mask_quoted_newlines(joined)) if joined != command else ""
+    yield from filter(fresh, (joined, unquoted_literal_variant(command, _normalize_command_for_detection, _mark_command_starts, _iter_shell_command_word_spans)))  # rm '-rf' X (#131539)
     # Quoting/escaping can spell an executable in pieces (r\m, r''m). Keep that deobfuscation scoped
     # to command words so arguments don't false-positive.
     # One variant with EVERY command word deobfuscated, not one full-length variant per word: a heredoc
