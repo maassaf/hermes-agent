@@ -38,6 +38,41 @@ def test_astra_whole_request_price_tier_includes_cache_writes():
     assert below.amount_usd < above.amount_usd
 
 
+def test_the_anthropic_plugin_prices_the_models_it_declares():
+    """Rates come from ``ProviderProfile.official_pricing`` on the Anthropic plugin, through discovery."""
+    sonnet = get_pricing_entry("claude-sonnet-5-5", provider="anthropic")
+    assert sonnet is not None and sonnet.pricing_version == "anthropic-pricing-2026-11-29"
+    usage = CanonicalUsage(input_tokens=1_000_000, output_tokens=1_000_000, cache_read_tokens=1_000_000,
+                           cache_write_tokens=2_000_000, cache_write_by_ttl=(("1h", 1_000_000),))
+    # 2.00 in + 10.00 out + 0.10 read + 2.50 (5m write) + 4.00 (1h write, 2x input)
+    assert estimate_usage_cost("claude-sonnet-5-5", usage, provider="anthropic").amount_usd == Decimal("18.60")
+    for model in ("claude-fable-5-1", "claude-fable-5"):
+        entry = get_pricing_entry(model, provider="anthropic")
+        assert entry is not None and entry.input_cost_per_million == Decimal("10.00"), model
+
+
+def test_haiku_5_5_tier_starts_above_100k_prompt_tokens_and_reprices_1h_writes():
+    entry = get_pricing_entry("claude-haiku-5-5", provider="anthropic")
+    assert entry is not None and entry.tier_threshold_tokens == 100_000
+    inp, read = entry.input_cost_per_million, entry.cache_read_cost_per_million
+    inp_above, read_above = entry.input_cost_per_million_above, entry.cache_read_cost_per_million_above
+    assert inp and read and inp_above and read_above
+
+    def cost(write_tokens: int) -> Decimal:
+        usage = CanonicalUsage(input_tokens=50_000, cache_read_tokens=30_000, cache_write_tokens=write_tokens,
+                               cache_write_by_ttl=(("1h", write_tokens),))
+        amount = estimate_usage_cost("claude-haiku-5-5", usage, provider="anthropic").amount_usd
+        assert amount is not None
+        return amount
+
+    # 100,000 prompt tokens (cache reads and writes included) is still the lower tier.
+    assert cost(20_000) == (Decimal(50_000) * inp + Decimal(30_000) * read
+                            + Decimal(20_000) * inp * 2) / Decimal(1_000_000)
+    # One more token re-prices the whole request at the upper tier, 1h writes at 2x its input.
+    assert cost(20_001) == (Decimal(50_000) * inp_above + Decimal(30_000) * read_above
+                            + Decimal(20_001) * inp_above * 2) / Decimal(1_000_000)
+
+
 _MODELS_DEV_REGISTRY = {
     "openai": {"models": {"gpt-5-nano": {"cost": {"input": 0.05, "output": 0.4, "cache_read": 0.005}}}},
     "xai": {"models": {"grok-4.3": {"cost": {"input": 1.25, "output": 2.5, "cache_read": 0.2}}}},

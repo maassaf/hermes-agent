@@ -3,6 +3,11 @@
 Default layout: 4 cache_control breakpoints — the static system prefix, the end of the
 system prompt, and the last 2 non-system messages (without a static prefix: one system
 breakpoint plus the last 3 messages). All markers share one TTL (5m or 1h).
+
+A context engine may declare cache seams (``ContextEngine.cache_seams``): content
+parts it keeps byte-identical across its own rewrites. The latest seams take breakpoints from the
+rolling message markers, always leaving at least one rolling marker, so a rewrite after a seam
+re-writes only what follows it.
 """
 
 import copy
@@ -354,7 +359,13 @@ def _has_part_marker(content: Any) -> bool:
     return isinstance(content, list) and any(isinstance(part, dict) and "cache_control" in part for part in content)
 
 
-def strip_anthropic_cache_control(api_messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _is_seam(text: object, seams: frozenset[str]) -> bool:
+    return isinstance(text, str) and text in seams
+
+
+def strip_anthropic_cache_control(
+    api_messages: list[dict[str, Any]], seams: frozenset[str] = frozenset(),
+) -> list[dict[str, Any]]:
     """Remove ``cache_control`` markers and undo decoration-produced list shapes (in place).
 
     Used before re-decorating after a mid-turn failover. Flattening to a string is restricted
@@ -374,7 +385,8 @@ def strip_anthropic_cache_control(api_messages: list[dict[str, Any]]) -> list[di
         user_pair = role == "user" and len(content) == 2 and all(isinstance(p, dict) for p in content)
         # The skill split is the only decoration marking the FIRST part of a user message, so the
         # marked shape identifies it even after the prefix registry evicted the entry.
-        first_part_marked = user_pair and "cache_control" in content[0] and "cache_control" not in content[1]
+        first_part_marked = (user_pair and "cache_control" in content[0] and "cache_control" not in content[1]
+                             and not _is_seam(content[0].get("text"), seams))  # an engine's seam keeps its parts
         first_system_marked = role == "system" and bool(content) and isinstance(content[0], dict) and "cache_control" in content[0]
         if _has_part_marker(content):
             content = msg["content"] = [
@@ -400,7 +412,7 @@ def strip_anthropic_cache_control(api_messages: list[dict[str, Any]]) -> list[di
     return api_messages
 
 
-def _strip_prior_decoration(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _strip_prior_decoration(messages: list[dict[str, Any]], seams: frozenset[str]) -> list[dict[str, Any]]:
     """Re-canonicalise planner output before re-planning (in place on the list, copy-on-write per message).
 
     Every list-content message is stripped, not just marked ones: an UNMARKED skill split (outside
@@ -410,7 +422,7 @@ def _strip_prior_decoration(messages: list[dict[str, Any]]) -> list[dict[str, An
     """
     for i, msg in enumerate(messages):
         if isinstance(msg, dict) and ("cache_control" in msg or isinstance(msg.get("content"), list)):
-            messages[i] = strip_anthropic_cache_control([dict(msg)])[0]
+            messages[i] = strip_anthropic_cache_control([dict(msg)], seams)[0]
     return messages
 
 
@@ -466,11 +478,62 @@ def _completed_transaction_endpoint_indexes(messages: list[dict[str, Any]], *, n
     return endpoints
 
 
+
+def _seam_positions(messages: list[dict[str, Any]], seams: frozenset[str], *,
+                    native_anthropic: bool) -> list[tuple[int, int | None]]:
+    """``(message, part)`` of every declared seam on a user/assistant message, in order; part is
+    None when the whole string content is the seam. role:tool never carries one (LiteLLM routes
+    400 on part markers there)."""
+    found: list[tuple[int, int | None]] = []
+    for i, msg in enumerate(messages):
+        if not isinstance(msg, dict) or msg.get("role") not in ("user", "assistant"):
+            continue
+        content = msg.get("content")
+        if isinstance(content, str):
+            if _is_seam(content, seams) and _can_carry_marker(msg, native_anthropic):
+                found.append((i, None))
+            elif (parts := _scaffold_parts(msg)) and _is_seam(parts[0]["text"], seams):
+                # A registered scaffold that is also a seam: split as usual, the scaffold marked.
+                found.append((i, 0))
+        elif isinstance(content, list):
+            for j, part in enumerate(content):
+                if isinstance(part, dict) and part.get("type", "text") == "text" and _is_seam(part.get("text"), seams):
+                    found.append((i, j))
+    return found
+
+
+def _apply_seam_markers(messages: list[dict[str, Any]], seams: list[tuple[int, int | None]], marker: dict,
+                        *, native_anthropic: bool) -> set[int]:
+    """Mark each seam (copy-on-write, in place on the list); returns the message indexes whose LAST
+    block now carries a marker, so the rolling markers never double-mark a block."""
+    last_marked: set[int] = set()
+    for i, j in seams:
+        msg = messages[i] = copy.deepcopy(messages[i])
+        if j is None:
+            _apply_cache_marker(msg, marker, native_anthropic=native_anthropic)
+            last_marked.add(i)
+        else:
+            if isinstance(msg.get("content"), str):
+                msg["content"] = _scaffold_parts(msg)
+            msg["content"][j]["cache_control"] = dict(marker)
+            if j == len(msg["content"]) - 1:
+                last_marked.add(i)
+    return last_marked
+
+
+def _plan_seams(messages: list[dict[str, Any]], budget: int, seams: frozenset[str], *,
+                native_anthropic: bool) -> list[tuple[int, int | None]]:
+    """The latest seams that fit ``budget`` message breakpoints while one rolling marker remains."""
+    found = _seam_positions(messages, seams, native_anthropic=native_anthropic)
+    keep = max(0, budget - 1)
+    return found[-keep:] if keep and found else []
+
+
 def build_prompt_cache_plan(
     api_messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, *,
     cache_ttl: str = "5m", native_anthropic: bool = False, static_system_prefix: str | None = None,
     direct_native_tool_cache: bool = False, tool_part_markers: bool = True,
-    session_system_prompt: str | None = None,
+    session_system_prompt: str | None = None, seams: frozenset[str] = frozenset(),
 ) -> PromptCachePlan:
     """Build copy-on-write cache sections for one resolved request destination
     (``tool_part_markers=False`` keeps markers off role:tool parts on LiteLLM-style routes)."""
@@ -480,10 +543,10 @@ def build_prompt_cache_plan(
         planned_messages = apply_anthropic_cache_control(
             list(api_messages or []), cache_ttl=cache_ttl, native_anthropic=native_anthropic,
             static_system_prefix=static_system_prefix, tool_part_markers=tool_part_markers,
-            session_system_prompt=session_system_prompt)
+            session_system_prompt=session_system_prompt, seams=seams)
         return PromptCachePlan(messages=planned_messages, tools=planned_tools)
 
-    messages = _strip_prior_decoration(list(api_messages or []))
+    messages = _strip_prior_decoration(list(api_messages or []), seams)
     marker = _build_marker(cache_ttl)
     if messages and isinstance(messages[0], dict) and messages[0].get("role") == "system":
         # Tool-cache layout: only the static prefix carries a system-side marker; the
@@ -492,7 +555,11 @@ def build_prompt_cache_plan(
         _apply_system_cache_markers(messages[0], marker, static_system_prefix,
                                     native_anthropic=True, mark_suffix=False, fallback_to_whole=False)
     planned_tools[-1]["cache_control"] = dict(marker)
-    for endpoint in _completed_transaction_endpoint_indexes(messages, native_anthropic=True)[-2:]:
+    planned = _plan_seams(messages, 2, seams, native_anthropic=True)
+    seam_marked = _apply_seam_markers(messages, planned, marker, native_anthropic=True)
+    endpoints = [i for i in _completed_transaction_endpoint_indexes(messages, native_anthropic=True)
+                 if i not in seam_marked]
+    for endpoint in endpoints[-(2 - len(planned)):]:
         messages[endpoint] = copy.deepcopy(messages[endpoint])
         _apply_cache_marker(messages[endpoint], marker, native_anthropic=True)
     _split_unmarked_scaffolds(messages)
@@ -503,7 +570,7 @@ def build_prompt_cache_plan(
 def apply_anthropic_cache_control(
     api_messages: list[dict[str, Any]], cache_ttl: str = "5m", native_anthropic: bool = False,
     static_system_prefix: str | None = None, tool_part_markers: bool = True,
-    session_system_prompt: str | None = None,
+    session_system_prompt: str | None = None, seams: frozenset[str] = frozenset(),
 ) -> list[dict[str, Any]]:
     """Apply Anthropic cache-control markers to API messages.
 
@@ -517,7 +584,7 @@ def apply_anthropic_cache_control(
     if not api_messages:
         return api_messages
 
-    messages = _strip_prior_decoration(list(api_messages))
+    messages = _strip_prior_decoration(list(api_messages), seams)
     marker = _build_marker(cache_ttl)
 
     non_sys = [i for i, m in enumerate(messages) if m.get("role") != "system"
@@ -530,7 +597,10 @@ def apply_anthropic_cache_control(
         breakpoints_used = _apply_system_cache_markers(
             messages[0], marker, static_system_prefix, native_anthropic=native_anthropic,
             session_system_prompt=session_system_prompt, mark_session_end=len(non_sys) < 2)
-    for idx in non_sys[-(4 - breakpoints_used):]:
+    planned = _plan_seams(messages, 4 - breakpoints_used, seams, native_anthropic=native_anthropic)
+    seam_marked = _apply_seam_markers(messages, planned, marker, native_anthropic=native_anthropic)
+    rolling = 4 - breakpoints_used - len(planned)
+    for idx in [i for i in non_sys if i not in seam_marked][-rolling:] if rolling > 0 else []:
         messages[idx] = copy.deepcopy(messages[idx])
         _apply_cache_marker(messages[idx], marker, native_anthropic=native_anthropic, tool_part_markers=tool_part_markers)
     _split_unmarked_scaffolds(messages)

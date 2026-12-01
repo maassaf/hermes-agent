@@ -520,6 +520,32 @@ def _normalize_anthropic_model_name(model: str) -> str:
 _MODEL_NORMALIZERS = {"anthropic": _normalize_anthropic_model_name, "bedrock": _normalize_bedrock_model_name}
 
 
+def _decimal_or_none(value: Optional[str]) -> Optional[Decimal]:
+    return Decimal(value) if value is not None else None
+
+
+def _profile_pricing_entry(provider: str, model: str) -> Optional[PricingEntry]:
+    """The row the provider's own plugin declares in ``ProviderProfile.official_pricing``."""
+    from providers import get_provider_profile
+
+    profile = get_provider_profile(provider)
+    row = profile.official_pricing.get(model) if profile else None
+    if not row:
+        return None
+    above = row.get("above")
+    tier: dict[str, Any] = {} if not above else {
+        "tier_threshold_tokens": int(above["threshold"]),
+        "input_cost_per_million_above": Decimal(above["input"]),
+        "output_cost_per_million_above": Decimal(above["output"]),
+        "cache_read_cost_per_million_above": _decimal_or_none(above.get("cache_read")),
+        "cache_write_cost_per_million_above": _decimal_or_none(above.get("cache_write")),
+    }
+    return _snap(
+        row["input"], row["output"], row.get("cache_read"), row.get("cache_write"),
+        version=row["version"], url=row.get("url"), **tier,
+    )
+
+
 def _lookup_official_docs_pricing(route: BillingRoute) -> Optional[PricingEntry]:
     model = route.model.lower()
     entry = _OFFICIAL_DOCS_PRICING.get((route.provider, model))
@@ -527,7 +553,8 @@ def _lookup_official_docs_pricing(route: BillingRoute) -> Optional[PricingEntry]
         return entry
     normalize = _MODEL_NORMALIZERS.get(route.provider)
     normalized = normalize(model) if normalize else model
-    return _OFFICIAL_DOCS_PRICING.get((route.provider, normalized)) if normalized != model else None
+    snapshot = _OFFICIAL_DOCS_PRICING.get((route.provider, normalized)) if normalized != model else None
+    return snapshot or _profile_pricing_entry(route.provider, model)
 
 
 def with_served_service_tier(usage: CanonicalUsage, response: Any) -> CanonicalUsage:

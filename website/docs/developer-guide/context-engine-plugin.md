@@ -98,6 +98,7 @@ These have sensible defaults in the ABC. Override as needed:
 | `should_compress_preflight(messages)` | Returns `False` | You can do a cheap pre-API-call estimate |
 | `get_status()` | Standard token/threshold dict | You have custom metrics to expose |
 | `select_context(request_messages, *, conversation_messages, incoming_message, budget_tokens)` | Returns `None` (no-op) | You select/route which context enters **this** request (retrieval, topic routing) — see below |
+| `cache_seams(request_messages)` | Returns an empty `frozenset` | Part of your output stays byte-identical across your own rewrites (a summary layer, a pinned turn) — see below |
 | `on_turn_complete(messages, usage=None, **kwargs)` | No-op | You ingest/index/observe the finished turn — see below |
 | `clone_for_agent()` | `copy.deepcopy(self)` | Your engine holds uncopyable state (locks, SQLite/DB connections) — see [Via general plugin system](#via-general-plugin-system) |
 
@@ -250,6 +251,13 @@ What the host guarantees:
   equal list), and only reshape the context when the routing decision actually
   differs; a selection that shuffles per turn silently forfeits cache reuse
   every turn.
+- **Cache seams.** Anthropic writes a cache entry only at a breakpoint, and the host marks only the
+  system prompt and the last messages, so when you rewrite the middle of a request the part before it that
+  stayed byte-identical is written again. `cache_seams(request_messages)` returns the exact text of such
+  parts (each its own text block, or a whole string message); the host gives the latest ones a breakpoint
+  of their own inside the 4-marker budget, always leaving one rolling marker. It is called on every
+  request, so keep it cheap. The default names none and leaves the request unchanged. The built-in
+  compressor uses it for a delegated child's pinned task turn.
 
 ## Engine tools
 

@@ -9,6 +9,7 @@ from typing import Any, Optional
 
 from agent.context_compressor_tail import tail_cut_progress_floor
 from agent.prepared_compaction import PreparedCompaction, PreparedSummary
+from agent.prompt_cache_boundary import find_stable_prefix
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,17 @@ class CompactionWindowMixin:
     prepared_compaction: Optional[PreparedCompaction] = None
     # Set on delegated children (agent/subagents/spawn.py): their first user turn is the whole brief.
     pin_task_turn: bool = False
+
+    def cache_seams(self, request_messages: list[dict[str, Any]]) -> frozenset[str]:
+        """A pinned task turn survives every compaction byte for byte, so it is a cache seam: the
+        request after a compaction reads it instead of writing it again. The seam is the turn's
+        registered stable prefix (a delegated child's ``CONTEXT:`` header, shared by its siblings)
+        or, without one, the whole turn."""
+        if not self.pin_task_turn:
+            return frozenset()
+        first_user = next((m for m in request_messages if isinstance(m, dict) and m.get("role") == "user"), None)
+        text = first_user.get("content") if first_user else None
+        return frozenset({find_stable_prefix(text) or text}) if isinstance(text, str) and text.strip() else frozenset()
 
     def _restart_handoff_probe_bounds(self, messages: list[dict[str, Any]]) -> tuple[int, int]:
         """Return the bounded transcript region that can indicate restart decay."""

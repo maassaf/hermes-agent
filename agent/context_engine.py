@@ -156,6 +156,19 @@ class ContextEngine(ABC):
         """
         return None
 
+    def cache_seams(self, request_messages: list[dict[str, Any]]) -> frozenset[str]:
+        """Exact texts of content parts this engine keeps byte-identical across its own rewrites.
+
+        Anthropic writes a cache entry only at a breakpoint, and the planner marks only the system
+        prompt and the last messages, so after a rewrite (``compress()``, ``select_context()``) the
+        part before it that did not change is written again. A part named here gets a breakpoint
+        of its own, inside the 4-marker budget, so the next request reads it instead. The part
+        must be its own text block (or a whole string message) matching a returned text exactly.
+        Called on every request with the assembled messages; the default names none, which leaves
+        the request byte-identical.
+        """
+        return frozenset()
+
     def on_turn_complete(self, messages: list[dict[str, Any]], usage: dict[str, Any] | None = None, **kwargs: Any) -> None:
         """Observe a finished turn (complement of ``select_context()``) to index/update
         routing state for the next request.

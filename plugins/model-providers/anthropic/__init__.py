@@ -10,6 +10,8 @@ from providers.base import ProviderProfile
 
 logger = logging.getLogger(__name__)
 
+_PRICING_URL = "https://platform.claude.com/docs/en/about-claude/pricing"
+
 
 class AnthropicProfile(ProviderProfile):
     """Native Anthropic — uses x-api-key header, not Bearer."""
@@ -50,6 +52,32 @@ anthropic = AnthropicProfile(
     name="anthropic", aliases=("claude", "claude-oauth", "claude-code"), api_mode="anthropic_messages",
     env_vars=("ANTHROPIC_API_KEY", "ANTHROPIC_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"),
     base_url="https://api.anthropic.com", auth_type="api_key", default_aux_model="claude-haiku-4-5-20251001",
+    # https://platform.claude.com/docs/en/about-claude/pricing, read 2026-11-29, USD per million tokens.
+    # The page: 5m write is 1.25x input, 1h write 2x input (both applied by cost estimation), a hit 0.1x
+    # input unless a row says otherwise. Haiku 5.5 is tiered on the WHOLE prompt (cache reads and writes
+    # count, 100,000 itself stays in the lower tier): every rate is 5x above 100,000 tokens.
+    official_pricing={
+        "claude-sonnet-5-5": {
+            "version": "anthropic-pricing-2026-11-29", "url": _PRICING_URL,
+            "input": "2.00", "output": "10.00", "cache_read": "0.10", "cache_write": "2.50",
+        },
+        "claude-fable-5-1": {
+            "version": "anthropic-pricing-2026-11-29", "url": _PRICING_URL,
+            "input": "10.00", "output": "50.00", "cache_read": "0.25", "cache_write": "12.50",
+        },
+        "claude-fable-5": {
+            "version": "anthropic-pricing-2026-11-29", "url": _PRICING_URL,
+            "input": "10.00", "output": "50.00", "cache_read": "1.00", "cache_write": "12.50",
+        },
+        "claude-haiku-5-5": {
+            "version": "anthropic-pricing-2026-11-29", "url": _PRICING_URL,
+            "input": "0.10", "output": "0.50", "cache_read": "0.01", "cache_write": "0.125",
+            "above": {
+                "threshold": 100_000,
+                "input": "0.50", "output": "2.50", "cache_read": "0.05", "cache_write": "0.625",
+            },
+        },
+    },
 )
 
 register_provider(anthropic)

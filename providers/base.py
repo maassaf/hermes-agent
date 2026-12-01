@@ -276,6 +276,14 @@ class ProviderProfile:
     # plugin subclass's own positional options keep their constructor slots.
     _: KW_ONLY
 
+    # The provider's published price list, exact model id (lowercase) -> USD-per-million row read from
+    # its own pricing page: ``{"version", "url", "input", "output", "cache_read", "cache_write"}`` as
+    # decimal strings, plus ``"above": {"threshold", <the same rate keys>}`` for a whole-request tier
+    # (every rate re-prices once the prompt passes ``threshold`` tokens). A provider that charges
+    # nothing for a cache write omits ``cache_write``. Read by ``agent.usage_pricing`` after its own
+    # snapshot table; cite the page and the date you read it in a comment beside the row.
+    official_pricing: dict[str, dict[str, Any]] = field(default_factory=dict)
+
     # ── L6: provider-owned setup + sign-in surfaces (all optional; None/empty = core's generic path) ──
     # ``account_card``: Accounts-tab card overrides ``{name, flow, cli_command, docs_url}`` for the
     # Desktop/dashboard (``/api/providers/oauth``); non-empty also lists a Keys-tab profile there.

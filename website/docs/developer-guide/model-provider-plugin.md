@@ -267,6 +267,7 @@ meaning says otherwise.
 | `unsupported_response_formats` | `response_format` types auxiliary requests omit | `()` |
 | `default_aux_model` | Cheap model for auxiliary tasks; empty = main model | `""` |
 | `model_capabilities` | Per-model metadata in the `model_overrides` schema | `{}` |
+| `official_pricing` | Published price list, model id → `{version, url, input, output, cache_read, cache_write, above}` (USD per million, decimal strings; `above` = a whole-request tier `{threshold, ...rates}`). Read by cost estimation after the built-in snapshot table | `{}` |
 | `account_card` | Accounts-tab card overrides `{name, flow, cli_command, docs_url}` (Desktop/dashboard) | `{}` |
 | `account_status` | Live status for that card; subprocess- and network-free | `None` (`auth.get_auth_status(name)`) |
 | `start_device_login` | In-app device-code sign-in: returns `{user_code, verification_url, expires_in, interval, state}` | `None` |

@@ -105,6 +105,13 @@ def _prepare_moa_request(agent: Any, api_messages: Any, pending_moa_prepared_req
 
 
 
+def engine_cache_seams(agent: Any, messages: Any) -> frozenset[str]:
+    """The seams the agent's context engine declares for this request. An engine without the hook
+    (a plugin that predates it, a test double) declares none."""
+    declare: Any = getattr(getattr(agent, "context_compressor", None), "cache_seams", None)
+    return frozenset(declare(messages)) if callable(declare) else frozenset()
+
+
 def plan_request_cache(agent: Any, api_messages: Any, tools: Any) -> Any:
     """The request-local cache sections (``PromptCachePlan``) for *agent*'s destination."""
     from agent.prompt_caching import envelope_tool_part_cache_markers_supported
@@ -122,6 +129,7 @@ def plan_request_cache(agent: Any, api_messages: Any, tools: Any) -> Any:
         native_anthropic=agent._use_native_cache_layout,
         static_system_prefix=static_system_prefix if isinstance(static_system_prefix, str) else None,
         session_system_prompt=agent._cached_system_prompt,
+        seams=engine_cache_seams(agent, api_messages),
         direct_native_tool_cache=agent._direct_native_anthropic_tool_cache_capability(),
         # LiteLLM-style envelope routes forward part-level markers into
         # tool_result.content[] → non-retryable 400.

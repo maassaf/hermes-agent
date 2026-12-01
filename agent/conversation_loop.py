@@ -57,7 +57,7 @@ from agent.turn_iteration_prep import (
 from agent.turn_loop_errors import handle_outer_loop_error
 from agent.turn_preflight_gate import run_preflight_gate
 from agent.turn_proactive_prune import route_change_offload
-from agent.turn_request_assembly import assemble_api_request
+from agent.turn_request_assembly import assemble_api_request, engine_cache_seams
 from agent.turn_response_check import check_api_response
 from agent.turn_response_intake import normalize_model_response
 from agent.turn_tool_round import run_tool_round
@@ -1307,7 +1307,8 @@ def _redecorate_prompt_cache_for_provider(
     if guidance:
         messages = _peel_moa_guidance(messages, guidance)
 
-    strip_anthropic_cache_control(messages)
+    seams = engine_cache_seams(agent, messages)
+    strip_anthropic_cache_control(messages, seams)
     planned_tools = strip_anthropic_tool_cache_control(
         tools_for_api if tools_for_api is not None else getattr(agent, "tools", [])
     )
@@ -1336,6 +1337,7 @@ def _redecorate_prompt_cache_for_provider(
             native_anthropic=agent._use_native_cache_layout,
             static_system_prefix=static if isinstance(static, str) else None,
             session_system_prompt=agent._cached_system_prompt,
+            seams=seams,
             direct_native_tool_cache=getattr(
                 agent, "_direct_native_anthropic_tool_cache_capability", lambda: False
             )(),
