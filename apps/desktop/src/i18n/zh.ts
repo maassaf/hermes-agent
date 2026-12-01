@@ -326,6 +326,8 @@ export const zhOverrides = {
   },
 
   titlebar: {
+    pinWindow: '窗口置顶',
+    unpinWindow: '取消窗口置顶',
     hideSidebar: '隐藏侧边栏',
     showSidebar: '显示侧边栏',
     search: '搜索',
@@ -732,6 +734,13 @@ export const zhOverrides = {
       system: { label: '跟随系统', description: '跟随系统外观' }
     },
     appearance: {
+      chatWidthTitle: '对话宽度',
+      chatWidthDesc: '限制对话的最大宽度，两侧留出空白。拖动两侧空白可无极调整宽度，双击恢复默认。',
+      chatWidthFull: '铺满',
+      chatWidthWide: '宽',
+      chatWidthComfortable: '舒适',
+      chatWidthNarrow: '窄',
+      chatWidthDragHint: '拖动调整对话宽度 · 双击恢复默认',
       chatTextScaleTitle: '聊天文字大小',
       chatTextScaleDesc: '相对于界面缩放调整对话文字和消息输入框的字号。侧边栏和控件大小保持不变。',
       title: '外观',
@@ -4347,7 +4356,22 @@ export const zhOverrides = {
     page: {
       copyPageUrl: '复制页面 URL',
       inspectElement: '检查元素'
+    },
+    selection: {
+      addToChat: '添加到输入框',
+      askInSideChat: '在侧边对话中提问'
     }
+  },
+
+  sideChat: {
+    title: '侧边对话',
+    description: '第二条对话，可以读取当前对话；回答只留在这里，不会写入主对话。',
+    questionLabel: '问题',
+    questionPlaceholder: '就这段对话提问…',
+    shareContext: '把当前对话作为上下文',
+    start: '开始侧边对话',
+    open: '打开侧边对话',
+    failed: '侧边对话启动失败'
   },
 
   assistant: {

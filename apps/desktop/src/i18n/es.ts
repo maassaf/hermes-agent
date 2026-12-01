@@ -549,6 +549,8 @@ export const esOverrides = {
     }
   },
   titlebar: {
+    pinWindow: 'Mantener la ventana encima',
+    unpinWindow: 'Dejar de mantener la ventana encima',
     hideSidebar: 'Ocultar barra lateral',
     showSidebar: 'Mostrar barra lateral',
     search: 'Buscar',
@@ -1000,6 +1002,14 @@ export const esOverrides = {
       }
     },
     appearance: {
+      chatWidthTitle: 'Ancho del chat',
+      chatWidthDesc:
+        'Limita el ancho de la conversación y deja márgenes a ambos lados. Arrastra un margen para elegir el ancho; doble clic para restablecer.',
+      chatWidthFull: 'Completo',
+      chatWidthWide: 'Ancho',
+      chatWidthComfortable: 'Cómodo',
+      chatWidthNarrow: 'Estrecho',
+      chatWidthDragHint: 'Arrastra para cambiar el ancho de la conversación · doble clic para restablecer',
       chatTextScaleTitle: 'Tamaño del texto del chat',
       chatTextScaleDesc:
         'Ajusta el texto de la conversación y del editor respecto a la escala de la interfaz. Las barras laterales y los controles mantienen su tamaño.',
@@ -4919,7 +4929,23 @@ export const esOverrides = {
     page: {
       copyPageUrl: 'Copiar URL de la página',
       inspectElement: 'Inspeccionar elemento'
+    },
+    selection: {
+      addToChat: 'Añadir al chat',
+      askInSideChat: 'Preguntar en el chat lateral'
     }
+  },
+
+  sideChat: {
+    title: 'Chat lateral',
+    description:
+      'Una segunda conversación que lee esta. Las respuestas se quedan aquí: no se añade nada a la conversación principal.',
+    questionLabel: 'Pregunta',
+    questionPlaceholder: 'Pregunta sobre esta conversación…',
+    shareContext: 'Incluir esta conversación como contexto',
+    start: 'Iniciar chat lateral',
+    open: 'Abrir chat lateral',
+    failed: 'No se pudo iniciar el chat lateral'
   },
   assistant: {
     thread: {

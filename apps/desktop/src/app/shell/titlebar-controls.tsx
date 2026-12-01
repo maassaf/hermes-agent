@@ -34,7 +34,9 @@ import {
 } from '@/store/layout'
 import { REVIEW_PANE_ID } from '@/store/review'
 import { $unreadSessionCount } from '@/store/session-dot-state'
+import { requestSideChat } from '@/store/side-chat'
 import { $titlebarAppActionsSide, TITLEBAR_FIXED_TOOLS } from '@/store/titlebar-app-actions'
+import { $alwaysOnTop, canPinWindow, toggleAlwaysOnTop } from '@/store/window-pin'
 
 import { appViewForPath, hidesFixedTitlebarClusters, isOverlayView } from '../routes'
 
@@ -192,6 +194,7 @@ export function TitlebarControls({ leftTools = [], tools = [], onOpenSettings }:
   const unreadCount = useStore($unreadSessionCount)
   const appActionsSide = useStore($titlebarAppActionsSide)
   const interfaceMode = useStore($interfaceMode)
+  const alwaysOnTop = useStore($alwaysOnTop)
   const unreadBadge = unreadCount > 0 ? unreadCount : undefined
   const unreadHint = unreadBadge ? ` · ${t.titlebar.unreadSessions(unreadBadge)}` : ''
   // One filter for every cluster: a tool's own `hidden`, then the mode's tier.
@@ -254,6 +257,34 @@ export function TitlebarControls({ leftTools = [], tools = [], onOpenSettings }:
       rightEdge.toggle()
     },
     tour: 'right-pane-toggle'
+  }
+
+  // Keep the window above every other app. The glyph carries the state
+  // (`pinned` / `pin`); the preference outlives the window, main applies it.
+  const pinTool: TitlebarTool = {
+    ...TITLEBAR_FIXED_TOOLS.pin,
+    active: alwaysOnTop,
+    hidden: !canPinWindow(),
+    icon: <TitlebarIcon name={alwaysOnTop ? 'pinned' : 'pin'} />,
+    id: 'pin',
+    label: alwaysOnTop ? t.titlebar.unpinWindow : t.titlebar.pinWindow,
+    onSelect: () => {
+      triggerHaptic('tap')
+      toggleAlwaysOnTop()
+    }
+  }
+
+  // A second conversation beside this one, seeded with it (one-way: the side
+  // chat reads the main thread, the main thread never sees the side chat).
+  const sideChatTool: TitlebarTool = {
+    ...TITLEBAR_FIXED_TOOLS['side-chat'],
+    icon: <TitlebarIcon name="comment-discussion" />,
+    id: 'side-chat',
+    label: t.sideChat.open,
+    onSelect: () => {
+      triggerHaptic('open')
+      requestSideChat(null)
+    }
   }
 
   // Static system tools — always pinned to the screen's right edge so the
@@ -362,7 +393,7 @@ export function TitlebarControls({ leftTools = [], tools = [], onOpenSettings }:
 
   const visibleSystemTools = appActionsSide === 'right' ? systemTools.filter(visibleTool) : []
   const visiblePaneTools = tools.filter(visibleTool)
-  const visibleRightFixedTools = [flipTool, rightSidebarTool].filter(visibleTool)
+  const visibleRightFixedTools = [flipTool, rightSidebarTool, sideChatTool, pinTool].filter(visibleTool)
 
   return (
     <>

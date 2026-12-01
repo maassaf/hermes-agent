@@ -546,6 +546,8 @@ export const frOverrides = {
     }
   },
   titlebar: {
+    pinWindow: 'Garder la fenêtre au premier plan',
+    unpinWindow: 'Ne plus garder la fenêtre au premier plan',
     hideSidebar: 'Masquer la barre latérale',
     showSidebar: 'Afficher la barre latérale',
     search: 'Rechercher',
@@ -999,6 +1001,14 @@ export const frOverrides = {
       }
     },
     appearance: {
+      chatWidthTitle: 'Largeur du chat',
+      chatWidthDesc:
+        'Limite la largeur de la conversation et laisse des marges de chaque côté. Faites glisser une marge pour choisir la largeur ; double-cliquez pour réinitialiser.',
+      chatWidthFull: 'Pleine',
+      chatWidthWide: 'Large',
+      chatWidthComfortable: 'Confortable',
+      chatWidthNarrow: 'Étroite',
+      chatWidthDragHint: 'Faites glisser pour redimensionner la conversation · double-clic pour réinitialiser',
       chatTextScaleTitle: 'Taille du texte du chat',
       chatTextScaleDesc:
         'Ajuste le texte des conversations et de la saisie par rapport à l’échelle de l’interface. Les barres latérales et les contrôles gardent leur taille.',
@@ -4944,7 +4954,23 @@ export const frOverrides = {
     page: {
       copyPageUrl: "Copier l'URL de la page",
       inspectElement: "Inspecter l'élément"
+    },
+    selection: {
+      addToChat: 'Ajouter au chat',
+      askInSideChat: 'Demander dans le chat latéral'
     }
+  },
+
+  sideChat: {
+    title: 'Chat latéral',
+    description:
+      'Une seconde conversation qui lit celle-ci. Les réponses restent ici — rien n’est ajouté à la conversation principale.',
+    questionLabel: 'Question',
+    questionPlaceholder: 'Poser une question sur cette conversation…',
+    shareContext: 'Inclure cette conversation comme contexte',
+    start: 'Démarrer le chat latéral',
+    open: 'Ouvrir le chat latéral',
+    failed: 'Impossible de démarrer le chat latéral'
   },
   assistant: {
     thread: {
