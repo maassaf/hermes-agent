@@ -163,6 +163,19 @@ class StreamDeltaPayload(Payload):
     verbose: bool | None = None
 
 
+class TurnInputRow(Payload):
+    """Content-free provenance of the actual turn-start row, shared with stored hydration."""
+    role: str
+    display_kind: str | None = None
+    completion_admission: bool = False
+
+
+class TurnInputPayload(Payload):
+    input_id: str
+    input_row_id: int | None = None
+    input_row: TurnInputRow
+
+
 class MessageDeltaPayload(StreamDeltaPayload):
     """``message.delta``. A session-authority local-viewer turn also publishes ``text: null``: the
     reply segment boundary (the agent's ``stream_delta_callback(None)``, before tool lines) that
@@ -172,6 +185,9 @@ class MessageDeltaPayload(StreamDeltaPayload):
     units of that segment already sent): a client drops a re-sent chunk it already applied."""
 
     text: str | None
+    input_id: str | None = None
+    input_row_id: int | None = None
+    input_row: TurnInputRow | None = None
     turn_id: str | None = None
     segment: int | None = None
     offset: int | None = None

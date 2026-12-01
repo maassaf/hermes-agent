@@ -425,16 +425,16 @@ export function messageCreatedAt(message: Pick<ChatMessage, 'timestamp'>, nowMs 
     : new Date(nowMs)
 }
 
-function pluginCardMeta(message: ChatMessage): { pluginCard?: ChatMessage['pluginCard'] } {
-  return message.pluginCard ? { pluginCard: message.pluginCard } : {}
+// Presentation metadata for system rows, kept out of toRuntimeMessage's role conversion.
+function systemNoticeMeta(message: ChatMessage) {
+  return {
+    ...(message.contentRefused ? { contentRefused: message.contentRefused } : {}),
+    ...(message.internalNotification ? { internalNotification: message.internalNotification } : {})
+  }
 }
 
-// The safety-refused notice rides metadata.custom on the system row, like
-// asyncResult — extracted so toRuntimeMessage keeps its complexity in budget.
-function contentRefusedMeta(
-  message: ChatMessage
-): { contentRefused: NonNullable<ChatMessage['contentRefused']> } | Record<string, never> {
-  return message.contentRefused ? { contentRefused: message.contentRefused } : {}
+function pluginCardMeta(message: ChatMessage): { pluginCard?: ChatMessage['pluginCard'] } {
+  return message.pluginCard ? { pluginCard: message.pluginCard } : {}
 }
 
 // The thread's stopped mark (AssistantMessage's StoppedNotice). A reply the next
@@ -484,7 +484,7 @@ export function toRuntimeMessage(message: ChatMessage): ThreadMessage {
           ...(message.asyncResult ? { asyncResult: message.asyncResult } : {}),
           ...(message.asyncResultKind ? { asyncResultKind: message.asyncResultKind } : {}),
           ...pluginCardMeta(message),
-          ...contentRefusedMeta(message)
+          ...systemNoticeMeta(message)
         }
       }
     } as ThreadMessage

@@ -481,8 +481,10 @@ def execute(frame, channel, controls_in=None):
             before = (getattr(agent, 'session_prompt_tokens', 0) or 0,
                       getattr(agent, 'session_completion_tokens', 0) or 0)
             # Most failed results name no provider or model; the owner's error card needs the agent's.
-            result = {'provider': getattr(agent, 'provider', None), 'model': getattr(agent, 'model', None),
-                      **run_worker_turns(agent, frame, history)}
+            from agent.turn_input import turn_input_sink
+            with turn_input_sink(lambda projection: channel.send('input', **projection), owner=agent):
+                result = {'provider': getattr(agent, 'provider', None), 'model': getattr(agent, 'model', None),
+                          **run_worker_turns(agent, frame, history)}
             turn_done.set()
             result['_turn_input_tokens'] = max(0, (getattr(agent, 'session_prompt_tokens', 0) or 0) - before[0])
             result['_turn_output_tokens'] = max(0, (getattr(agent, 'session_completion_tokens', 0) or 0) - before[1])

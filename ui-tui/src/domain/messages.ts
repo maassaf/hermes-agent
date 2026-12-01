@@ -1,4 +1,5 @@
 import type { SessionInfo } from '@hermes/shared/gateway-types'
+import { INTERNAL_NOTIFICATION_FOOTER_RE } from '@hermes/shared/notification-display'
 
 import { storedClarifyRows } from '../app/clarifyTranscript.js'
 import { LONG_MSG } from '../config/limits.js'
@@ -46,6 +47,10 @@ const TIMELINE_EVENTS: Record<string, TimelineEventText> = {
   auto_continue: () => t('libText.messages.resumedInterruptedTurn'),
   model_switch: () => t('libText.messages.modelChanged'),
   personality_switch: () => t('libText.messages.personalityChanged'),
+  internal_notification: ({ display_metadata: meta }, text) =>
+    typeof meta?.display_text === 'string' && meta.display_text.trim()
+      ? meta.display_text
+      : text.replace(INTERNAL_NOTIFICATION_FOOTER_RE, ''),
   // A plugin's card (ctx.post_card): people read its own text, not the model's factual line.
   plugin_card: ({ display_metadata: meta }, text) =>
     typeof meta?.display_text === 'string' && meta.display_text.trim() ? meta.display_text : text,
@@ -99,8 +104,7 @@ export const toTranscriptMessages = (rows: unknown): Msg[] => {
       continue
     }
 
-    // Display-only timeline events: render as dim ◈ markers instead of
-    // opaque user messages. Hidden compaction handoffs are skipped entirely.
+    // Hidden compaction handoffs are skipped entirely.
     if (display_kind === 'hidden') {
       continue
     }
