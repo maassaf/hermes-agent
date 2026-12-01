@@ -197,3 +197,21 @@ def provider_retry_after_seconds(error: Any) -> Optional[float]:
                 # A top-level retry_after can coexist with a nested error object.
                 value = parse_retry_after_seconds(body.get("retry_after"))
     return value if value is not None and value > 0 else None
+
+
+def apply_refresh_cooldown_retry(
+    agent: Any, retry_state: Any, cooldown: float, label: str
+) -> None:
+    """Wait-and-retry bookkeeping for a cooldown-gated provider refresh (the CLI's 429
+    requestWithCooldown): re-arm the one-shot refresh, announce the wait, and record the cooldown
+    on the retry state. The recovery path (``handle_api_error``) performs the interruptible wait
+    before retrying, so the cooldown is slept out instead of hot-spinning 401 re-fires — a
+    recovered 401 short-circuits ``compute_error_backoff``, so the wait must happen on the
+    recovered path itself. Provider-scoped: only the cooldown-gated refresh branch calls this."""
+    # Cap the performed wait like the normal retry path (RETRY_AFTER_CAP_S): a finite-but-huge
+    # cooldown from a corrupt shared file must not record an unbounded interruptible sleep.
+    wait = min(cooldown, RETRY_AFTER_CAP_S)
+    retry_state.provider_auth_refresh_attempted = False
+    retry_state.refresh_cooldown_wait_s = wait
+    agent._buffer_vprint(
+        f"⏱️ {label} refresh is rate-limited; waiting {wait:.0f}s before retrying...")

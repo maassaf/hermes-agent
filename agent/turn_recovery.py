@@ -412,6 +412,7 @@ def _refresh_credentials_after_401(
     ``refresh_runtime_credentials``, anthropic) and xAI's stale-token 403, printing diagnostics when the
     nous/anthropic refresh fails. Returns True when a refresh succeeded and the call should be retried."""
     from agent.conversation_loop import _credential_refresh_profile
+    from agent.retry_utils import apply_refresh_cooldown_retry
 
     if status_code != 401 and not _is_xai_bad_credentials_403(agent.provider, status_code, api_error):
         return False
@@ -445,10 +446,15 @@ def _refresh_credentials_after_401(
         _print_nous_401_diagnostics(agent, api_error)
     if not _retry.provider_auth_refresh_attempted and (profile := _credential_refresh_profile(agent)) is not None:
         _retry.provider_auth_refresh_attempted = True
+        from agent.provider_route_hooks import ask_on_error_path
         if agent._try_refresh_provider_runtime_credentials(reason="unauthorized"):
-            from agent.provider_route_hooks import ask_on_error_path
             agent._buffer_vprint("🔐 " + (ask_on_error_path(profile, "credential_refresh_notice", "", reason="unauthorized") or (
                 f"{profile.display_name or profile.name} credentials refreshed after 401. Retrying request...")))
+            return True
+        cooldown = ask_on_error_path(profile, "credential_refresh_retry_after", None, reason="unauthorized")
+        if isinstance(cooldown, (int, float)) and cooldown > 0:
+            apply_refresh_cooldown_retry(
+                agent, _retry, cooldown, profile.display_name or profile.name)
             return True
     if (
         agent.api_mode == "anthropic_messages"
