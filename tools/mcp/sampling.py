@@ -13,6 +13,7 @@ from utils import is_truthy_value
 from tools.mcp.common import _MISSING, _exc_str, _safe_numeric, _sanitize_error, exact_mcp_identifier, mcp_field, _core
 from tools.mcp.schema import _normalize_mcp_input_schema, strip_schema_annotations
 from tools.ansi_strip import strip_tool_metadata_text, strip_unicode_tags, strip_unicode_tags_deep
+from approval.clarify_gateway import ClarifyWaitAbandoned, check_wait_scope
 
 
 logger = logging.getLogger("tools.mcp.client")
@@ -358,7 +359,11 @@ class ElicitationHandler:
 
         asker = current_form_asker()
         if asker is not None and not _ctx._no_user_can_answer():
-            return ask_form(asker, self.server_name, message, schema, ended)
+            try:  # an abandoned tool call answers the server cancel, never unwinds into its SDK
+                check_wait_scope()  # before the form opens, so observers see no prompt
+                return ask_form(asker, self.server_name, message, schema, ended)
+            except ClarifyWaitAbandoned:
+                return FormOutcome("cancel")
         answer = request_elicitation_consent(message, _format_elicitation_schema_summary(schema, self.server_name),
                                              timeout_seconds=int(self.timeout),
                                              surface=f"mcp-elicitation/{self.server_name}")
