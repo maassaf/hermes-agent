@@ -172,6 +172,19 @@ def _settle_api_runtime_lock(agent, result, captured):
         result.update(final_response='', failed=True, completed=False, error=str(exc))
 
 
+def _relogin_auth_error(exc: BaseException):
+    """The first ``AuthError`` in *exc*'s cause chain whose fix is a sign-in, else None."""
+    from hermes_cli.auth import AuthError
+    seen: set[int] = set()
+    link: BaseException | None = exc
+    while link is not None and id(link) not in seen:
+        seen.add(id(link))
+        if isinstance(link, AuthError) and link.relogin_required:
+            return link
+        link = link.__cause__ or link.__context__
+    return None
+
+
 def _resolution_failure_reply(exc: Exception, platform: Platform) -> tuple[str, str, bool]:
     """``(chat text, failure_reason, retryable)`` for a model/credential resolution failure before the turn."""
     from agent.error_classifier import FailoverReason
@@ -200,7 +213,13 @@ def _resolution_failure_reply(exc: Exception, platform: Platform) -> tuple[str, 
         return _gateway_provider_error_reply(str(exc)), auth_permanent, False
     if platform == Platform.LOCAL:
         # The local operator reads the terminal: the resolver's own sentence ("provider 'custom'
-        # resolved without credentials ...") is the diagnosis; /login is not.
+        # resolved without credentials ...") is the diagnosis; /login is not. A missing or dead
+        # sign-in also carries the command that restores it (``format_auth_error``), which the
+        # bare sentence ("Hermes is not logged into Nous Portal.") leaves out.
+        relogin = _relogin_auth_error(exc)
+        if relogin is not None:
+            from hermes_cli.auth import format_auth_error
+            return f"⚠️ {format_auth_error(relogin)}", auth_permanent, False
         return f"⚠️ {exc}", auth_permanent, False
     seen: set[int] = set()
     host = auth = False
