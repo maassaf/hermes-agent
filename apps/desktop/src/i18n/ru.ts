@@ -2541,6 +2541,8 @@ export const ruOverrides = {
       copyId: 'Копировать ID',
       export: 'Экспорт',
       branchFrom: 'Ветка',
+      handoff: 'Передать в…',
+      handoffNoPlatforms: 'Нет подключённых мессенджеров',
       rename: 'Переименовать',
       archive: 'В архив',
       unarchive: 'Восстановить',

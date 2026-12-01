@@ -24,7 +24,6 @@ import { GatewayConnectingOverlay } from '@/components/gateway-connecting-overla
 import { NotificationStack } from '@/components/notifications'
 import { DesktopOnboardingOverlay } from '@/components/onboarding'
 import { OnboardingEnd } from '@/components/onboarding/onboarding-end'
-import { $newSessionTabAction, registerPaneCloser } from '@/components/pane-shell/tree/store'
 import { setWorkspaceScope } from '@/components/pane-shell/workspace-scope'
 import { FloatingPet } from '@/components/pet/floating-pet'
 import { RemoteDisplayBanner } from '@/components/remote-display-banner'
@@ -90,7 +89,6 @@ import { isAuxiliaryWindow, isBrowserWindow, isHudWindow } from '@/store/windows
 import { useSkinCommand } from '@/themes/use-skin-command'
 import type { SessionInfo } from '@/types/hermes'
 
-import { closeWorkspaceTab } from '../chat/close-tab'
 import { requestComposerInsert } from '../chat/composer/focus'
 import { useComposerActions } from '../chat/hooks/use-composer-actions'
 import { openNewSessionTab as openNewSessionTabAction } from '../chat/new-session-tab'
@@ -166,6 +164,7 @@ import { useFirstRunOnboarding } from './hooks/use-first-run-onboarding'
 import { usePetBridge } from './hooks/use-pet-bridge'
 import { PreviewSigninsBoot } from './hooks/use-preview-signins-boot'
 import { useQuickEntryBridge } from './hooks/use-quick-entry-bridge'
+import { useSessionHandoffRequest } from './hooks/use-session-handoff-request'
 import { useSessionTileDelegate } from './hooks/use-session-tile-delegate'
 import { McpInstallDeepLinkDialog } from './mcp-install-deeplink-dialog'
 import { useTitlebarToolContributions } from './panes'
@@ -177,7 +176,9 @@ import {
   useFreshSessionRequest,
   useGatewayScopeRefresh,
   useOpenKeybindsListener,
-  usePublishRestartPreviewServer
+  usePublishNewSessionTabAction,
+  usePublishRestartPreviewServer,
+  useWorkspaceTabCloser
 } from './wiring-effects'
 
 // Overlay views the controller mounts over the shell — lazy, load on demand.
@@ -679,6 +680,7 @@ export function ContribWiring({ children }: { children: ReactNode }) {
     editMessage,
     executeSlashCommand,
     handleThreadMessagesChange,
+    handoffSession,
     reloadFromMessage,
     restoreToMessage,
     steerPrompt,
@@ -705,6 +707,8 @@ export function ContribWiring({ children }: { children: ReactNode }) {
     sttEnabled,
     updateSessionState
   })
+
+  useSessionHandoffRequest({ getRuntimeIdForStoredSession, handoffSession, resumeSession })
 
   // Runs outside the selected ChatBar so queues belonging to background
   // sessions continue once those sessions are idle. The session dispatcher
@@ -994,24 +998,9 @@ export function ContribWiring({ children }: { children: ReactNode }) {
     toggleSelectedPin
   })
 
-  // Register the tab-strip "+" action (the generic renderer stays
-  // session-agnostic; null until wired hides the glyph).
-  useEffect(() => {
-    $newSessionTabAction.set(openNewSessionTab)
+  usePublishNewSessionTabAction(openNewSessionTab)
 
-    return () => $newSessionTabAction.set(null)
-  }, [openNewSessionTab])
-
-  // The MAIN tab's Close. The workspace pane can't leave the tree, so its
-  // closer empties it instead: the next stacked session shifts in, else main
-  // drops to a fresh draft. Registering it here is also what gives the tab its
-  // close GESTURE (⌘-click / middle-click) — the strip reads the closer, not
-  // the `uncloseable` flag, so the pane stays undismissable either way.
-  useEffect(() => {
-    registerPaneCloser('workspace', () => void closeWorkspaceTab(id => navigate(sessionRoute(id))))
-
-    return () => registerPaneCloser('workspace')
-  }, [navigate])
+  useWorkspaceTabCloser(navigate)
 
   // One owner-aware door for "open a stored session from a list row" — the
   // sessions sidebar, the Cron page's run history and the command center all

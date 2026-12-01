@@ -3755,6 +3755,8 @@ export const frOverrides = {
       copyId: "Copier l'ID",
       export: 'Exporter',
       branchFrom: 'Branche',
+      handoff: 'Transférer vers…',
+      handoffNoPlatforms: 'Aucune plateforme de messagerie connectée',
       rename: 'Renommer',
       archive: 'Archiver',
       unarchive: 'Restaurer',
