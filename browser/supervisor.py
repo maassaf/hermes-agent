@@ -359,12 +359,14 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
         with self._state_lock:
             self._driven_target_id = target_id
 
-    def focus_page(self, origin: str, *, accept: Optional[str] = None, timeout: float = 10.0) -> dict[str, Any]:
+    def focus_page(self, origin: str, *, accept: Optional[str] = None, unique: bool = False,
+                   timeout: float = 10.0) -> dict[str, Any]:
         """Re-attach the supervisor's page session to an open page target on ``origin``
         (``scheme://host[:port]``). The initial attach picks the FIRST page target, but tools
         that open their own tabs (browser_exec) put the login form somewhere else. With
         ``accept`` (a JS expression) the first same-origin tab where it evaluates truthy wins,
-        so a login and a checkout tab on one site resolve to the right one. When the tab browser_exec
+        so a login and a checkout tab on one site resolve to the right one. With ``unique=True``,
+        refuse multiple matches without changing the current session. When the tab browser_exec
         drives (``set_driven_target``) is on ``origin`` it is the only candidate, probe or not: on a shared
         CDP browser the first same-origin tab can be another session's or a stale one. Returns
         ``{"ok": True, "url", "session_id"}`` (the session it attached, for the caller to pin) or
@@ -393,6 +395,7 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
                         candidates.append((t["targetId"], url))
                 except Exception:
                     continue
+            matched = []
             with self._state_lock:
                 driven = self._driven_target_id
             probe = accept
@@ -408,9 +411,21 @@ class CDPSupervisor(DialogSupervisionMixin, FrameTrackingMixin):
                     if not probed.get("result", {}).get("result", {}).get("value"):
                         await self._cdp("Target.detachFromTarget", {"sessionId": sid}, timeout=timeout)
                         continue
+                if unique:
+                    matched.append((sid, url))
+                    continue
                 with self._state_lock:
                     self._page_session_id = sid
                 return {"ok": True, "url": url, "session_id": sid}
+            if unique and len(matched) == 1:
+                sid, url = matched[0]
+                with self._state_lock:
+                    self._page_session_id = sid
+                return {"ok": True, "url": url, "session_id": sid}
+            for sid, _ in matched:
+                await self._cdp("Target.detachFromTarget", {"sessionId": sid}, timeout=timeout)
+            if matched:
+                return {"ok": False, "error": "multiple pages with the expected form", "ambiguous": True}
             return _fail(f"no open page on {origin or 'any site'}" + (" with the expected form" if accept and candidates else ""))
 
         try:
