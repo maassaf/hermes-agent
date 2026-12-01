@@ -635,6 +635,16 @@ def _pool_error_context(agent, classified: Any, error_context: Any) -> Any:
             **_usage_window_reset_context(agent)}
 
 
+def _fallback_on_usage_window() -> bool:
+    """Opt-in ``fallback.on_usage_window`` (default off, #149706): a usage-window 402 walks
+    ``fallback_providers`` instead of ending the turn. Off when unset or unreadable."""
+    try:
+        from hermes_cli.config import load_config
+        return bool(((load_config() or {}).get("fallback") or {}).get("on_usage_window"))
+    except Exception:
+        return False
+
+
 def _usage_window_reset_context(agent) -> dict[str, float]:
     """``{"reset_at": epoch s}`` for a usage-window 402: when the refused allowance frees up, from the usage
     headers the 402 carried (the API's error body has no reset). Empty when the state names none, so the
@@ -1942,7 +1952,12 @@ def route_classified_error(
     _should_fallback = (
         (is_rate_limited and _wrapped_output_cap_budget is None)
         or (_is_transport_failure and retry_count >= 2)
-    ) and not (getattr(classified, "error_context", None) or {}).get("usage_window")  # never switch models on a plan limit
+    ) and (
+        # A plan limit never switches models on its own: another model is the user's call. The
+        # opt-in ``fallback.on_usage_window`` makes that call ahead of time (#149706).
+        not (getattr(classified, "error_context", None) or {}).get("usage_window")
+        or _fallback_on_usage_window()
+    )
     if _should_fallback and agent._fallback_index < len(agent._fallback_chain):
         # No eager fallback while credential pool rotation may recover. Exception: an
         # upstream-aggregator 429 — the pool can't help, always fall back.
@@ -1954,6 +1969,9 @@ def route_classified_error(
         if not pool_may_recover:
             agent._buffer_diagnostic_status(_eager_fallback_status(classified, _is_upstream, _is_transport_failure))
             reset_at = error_context.get("reset_at") if isinstance(error_context, dict) else None
+            if reset_at is None and (getattr(classified, "error_context", None) or {}).get("usage_window"):
+                # Bench the primary until the plan's own reset, not the 60 s backoff (#149706).
+                reset_at = _usage_window_reset_context(agent).get("reset_at")
             if agent._try_activate_fallback(reason=classified.reason, reset_at=reset_at):
                 return _fallback_break()
 
