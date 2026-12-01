@@ -3055,6 +3055,7 @@ export interface Translations extends NoticeTranslations {
     queueStuckBody: string
     queueDroppedTitle: string
     queueDroppedBody: string
+    imageAttachmentLimit: (limit: number) => string
     terminalSelectionMissingTitle: string
     terminalSelectionMissingBody: string
     queuedTerminalSelectionExpiredBody: string
