@@ -851,7 +851,7 @@ def test_auth_remove_digit_target_is_an_index_not_a_label(tmp_path, monkeypatch)
 
     auth_remove_command(_Args())
 
-    entries = json.loads((tmp_path / "hermes" / "auth.json").read_text())["credential_pool"]["anthropic"]
+    entries = json.loads((tmp_path / "hermes" / "auth.json").read_text(encoding="utf-8-sig"))["credential_pool"]["anthropic"]
     assert [e["label"] for e in entries] == ["2", "2", "99"]
     assert "cred-2" not in {e["id"] for e in entries}
 
