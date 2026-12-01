@@ -546,6 +546,8 @@ export const deOverrides = {
     }
   },
   titlebar: {
+    pinWindow: 'Fenster im Vordergrund halten',
+    unpinWindow: 'Fenster nicht mehr im Vordergrund halten',
     hideSidebar: 'Sidebar ausblenden',
     showSidebar: 'Sidebar einblenden',
     search: 'Suchen',
@@ -997,6 +999,14 @@ export const deOverrides = {
       }
     },
     appearance: {
+      chatWidthTitle: 'Chat-Breite',
+      chatWidthDesc:
+        'Begrenzt die Breite der Unterhaltung und lässt beidseitig Ränder. Ziehe an einem Rand, um jede Breite einzustellen; Doppelklick setzt zurück.',
+      chatWidthFull: 'Voll',
+      chatWidthWide: 'Breit',
+      chatWidthComfortable: 'Angenehm',
+      chatWidthNarrow: 'Schmal',
+      chatWidthDragHint: 'Ziehen, um die Unterhaltung zu verbreitern · Doppelklick zum Zurücksetzen',
       chatTextScaleTitle: 'Chat-Textgröße',
       chatTextScaleDesc:
         'Skaliert Unterhaltungstext und Nachrichteneingabe relativ zur UI-Skalierung. Seitenleisten und Bedienelemente behalten ihre Größe.',
@@ -4924,7 +4934,23 @@ export const deOverrides = {
     page: {
       copyPageUrl: 'Seiten-URL kopieren',
       inspectElement: 'Element untersuchen'
+    },
+    selection: {
+      addToChat: 'Zum Chat hinzufügen',
+      askInSideChat: 'Im Seitenchat fragen'
     }
+  },
+
+  sideChat: {
+    title: 'Seitenchat',
+    description:
+      'Eine zweite Unterhaltung, die diese mitliest. Antworten bleiben hier — die Hauptunterhaltung wird nicht ergänzt.',
+    questionLabel: 'Frage',
+    questionPlaceholder: 'Zu dieser Unterhaltung fragen…',
+    shareContext: 'Diese Unterhaltung als Kontext mitschicken',
+    start: 'Seitenchat starten',
+    open: 'Seitenchat öffnen',
+    failed: 'Der Seitenchat konnte nicht gestartet werden'
   },
   assistant: {
     thread: {

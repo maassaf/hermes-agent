@@ -554,7 +554,9 @@ export const en: Translations = {
     exitHud: 'Exit HUD mode',
     resetHudLayout: 'Reset HUD size and position',
     layoutEditor: 'Layout editor',
-    layoutEditorTitle: mod => `Layout editor — ${mod}-click resets the layout`
+    layoutEditorTitle: mod => `Layout editor — ${mod}-click resets the layout`,
+    pinWindow: 'Keep window on top',
+    unpinWindow: 'Stop keeping window on top'
   },
 
   keybinds: {
@@ -971,6 +973,14 @@ export const en: Translations = {
       chatTextScaleTitle: 'Chat Text Size',
       chatTextScaleDesc:
         'Scales conversation text and the message editor relative to UI Scale. Sidebars and controls stay the same size.',
+      chatWidthTitle: 'Chat Width',
+      chatWidthDesc:
+        'Caps how wide the conversation gets and leaves gutters on both sides. Drag those gutters to set any width; double-click one to reset.',
+      chatWidthFull: 'Full',
+      chatWidthWide: 'Wide',
+      chatWidthComfortable: 'Comfortable',
+      chatWidthNarrow: 'Narrow',
+      chatWidthDragHint: 'Drag to resize the conversation · double-click to reset',
       title: 'Appearance',
       intro: 'Desktop-only. Mode is brightness; theme is palette and chat chrome.',
       colorMode: 'Color Mode',
@@ -4504,7 +4514,23 @@ export const en: Translations = {
     page: {
       copyPageUrl: 'Copy page URL',
       inspectElement: 'Inspect element'
+    },
+    selection: {
+      addToChat: 'Add to chat',
+      askInSideChat: 'Ask in side chat'
     }
+  },
+
+  sideChat: {
+    title: 'Side chat',
+    description:
+      'A second conversation that reads this one. Answers stay here — nothing is added to the main conversation.',
+    questionLabel: 'Question',
+    questionPlaceholder: 'Ask about this conversation…',
+    shareContext: 'Include this conversation as context',
+    start: 'Start side chat',
+    open: 'Open side chat',
+    failed: 'Could not start the side chat'
   },
 
   assistant: {

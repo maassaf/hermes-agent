@@ -37,6 +37,7 @@ import { emitGatewayEvent } from '@/contrib/events'
 import { translateNow } from '@/i18n'
 import { type ChatMessage, chatMessageText } from '@/lib/chat-messages'
 import { isMessagingSource } from '@/lib/session-source'
+import { buildSideChatPrompt } from '@/lib/side-chat-prompt'
 import { activateWakeIndicator } from '@/lib/wake-indicator'
 import { playWakeSound } from '@/lib/wake-sound'
 import { $billingSettingsRequest } from '@/store/billing-block'
@@ -90,7 +91,15 @@ import {
   setBusy,
   setMessages
 } from '@/store/session'
+import { $sessionStates, openSessionTile } from '@/store/session-states'
 import { reportPendingUpdateRun } from '@/store/shared-metrics'
+import {
+  openSideChatPrompt,
+  rememberSideChatSession,
+  setSideChatDelegate,
+  type SideChatSeed,
+  sideChatSessionFor
+} from '@/store/side-chat'
 import { $archivedSessions } from '@/store/sidebar-archive'
 import { $titlebarAppActionsSide, titlebarAppActionsClusterCounts } from '@/store/titlebar-app-actions'
 import { armWakeWord, stopClientCapture } from '@/store/wake-word'
@@ -702,6 +711,60 @@ export function ContribWiring({ children }: { children: ReactNode }) {
     [branchCurrentSession, refreshSessions]
   )
 
+  // SIDE CHAT — a second conversation seeded with this one, docked beside it.
+  //
+  // The seed rides the FIRST message of a real session (see
+  // lib/side-chat-prompt.ts) rather than living in renderer state, so the
+  // thread keeps working — model, tools, streaming — with no second chat
+  // engine, and the handoff is a one-way snapshot: nothing the side chat says
+  // ever reaches the main conversation.
+  const startSideChat = useCallback(
+    async (seed: SideChatSeed | null) => {
+      const mainStoredId = selectedStoredSessionIdRef.current
+      const existing = sideChatSessionFor(mainStoredId)
+
+      // "Open my side chat": front the thread this conversation already has.
+      if (!seed) {
+        if (existing && $sessions.get().some(row => sessionMatchesStoredId(row, existing))) {
+          openSessionTile(existing, 'right')
+
+          return
+        }
+
+        openSideChatPrompt()
+
+        return
+      }
+
+      const runtimeId = activeSessionIdRef.current
+
+      const messages = runtimeId ? ($sessionStates.get()[runtimeId]?.messages ?? []) : $messages.get()
+
+      try {
+        const created = await submitTextToNewSession(
+          buildSideChatPrompt(seed.question, seed.shareContext ? messages : []),
+          `side-chat-${mainStoredId ?? 'draft'}`,
+          { navigate: false }
+        )
+
+        if (mainStoredId) {
+          rememberSideChatSession(mainStoredId, created.sessionId)
+        }
+
+        openSessionTile(created.sessionId, 'right')
+      } catch (error) {
+        notifyError(error, translateNow('sideChat.failed'))
+      }
+    },
+    [activeSessionIdRef, selectedStoredSessionIdRef, submitTextToNewSession]
+  )
+
+  useEffect(() => {
+    setSideChatDelegate({ start: startSideChat })
+
+    return () => setSideChatDelegate(null)
+  }, [startSideChat])
+
   const handleSkinCommand = useSkinCommand()
 
   const {
@@ -1296,10 +1359,7 @@ export function ContribWiring({ children }: { children: ReactNode }) {
       )}
       {!isAuxiliaryWindow() && <OnboardingEnd />}
       {!isAuxiliaryWindow() && (
-        <SharedMetricsConsentDialog
-          enabled={gatewayState === 'open'}
-          profile={activeGatewayProfile}
-        />
+        <SharedMetricsConsentDialog enabled={gatewayState === 'open'} profile={activeGatewayProfile} />
       )}
       {/* One host for every free-tier sign-in entry point (Settings › Billing,
           the statusbar chip, the first-launch intro). It owns the flow; the
@@ -1410,7 +1470,8 @@ export function ContribWiring({ children }: { children: ReactNode }) {
       <NotificationStack />
 
       {/* Backs confirm() from @/store/confirm — renders only while one is open. */}
-      <ConfirmHost /><PreviewSigninsBoot />
+      <ConfirmHost />
+      <PreviewSigninsBoot />
 
       {/* Send Diagnostics consent/upload dialog — driven by $sendDiagnostics
           (error card action); renders nothing until requested. */}

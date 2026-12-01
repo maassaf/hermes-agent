@@ -16,6 +16,12 @@ import { selectableCardClass } from '@/lib/selectable-card'
 import { normalize } from '@/lib/text'
 import { cn } from '@/lib/utils'
 import { $backdrop, setBackdrop } from '@/store/backdrop'
+import {
+  $chatColumnWidth,
+  CHAT_COLUMN_WIDTH_PRESETS,
+  type ChatColumnWidthPreset,
+  setChatColumnWidth
+} from '@/store/chat-column-width'
 import { $chatTextScale, CHAT_TEXT_SCALE_PRESETS, setChatTextScale } from '@/store/chat-text-scale'
 import { $composerPopoutGesturesEnabled, setComposerPopoutGesturesEnabled } from '@/store/composer-popout'
 import { $embedAllowed, $embedMode, clearEmbedAllowed, type EmbedMode, setEmbedMode } from '@/store/embed-consent'
@@ -426,6 +432,11 @@ export function AppearanceSettings({ subpage }: AppearanceSettingsProps = {}) {
   const titlebarAppActionsSide = useStore($titlebarAppActionsSide)
   const zoomPercent = useStore($zoomPercent)
   const chatTextScale = useStore($chatTextScale)
+  const chatColumnWidth = useStore($chatColumnWidth)
+
+  const chatWidthPreset =
+    CHAT_COLUMN_WIDTH_PRESETS.find(preset => preset.width === chatColumnWidth)?.id ?? ('' as ChatColumnWidthPreset)
+
   const embedMode = useStore($embedMode)
   const embedAllowed = useStore($embedAllowed)
   const composerPopoutGesturesEnabled = useStore($composerPopoutGesturesEnabled)
@@ -447,6 +458,17 @@ export function AppearanceSettings({ subpage }: AppearanceSettingsProps = {}) {
   const profiles = useStore($profiles)
   const activeProfileKey = normalizeProfileKey(useStore($activeGatewayProfile))
   const a = t.settings.appearance
+
+  // Preset → label. The widths themselves live in the store (a drag writes a
+  // free value, which matches no preset and reads as "Custom").
+  const chatWidthPresetLabel = (id: ChatColumnWidthPreset) =>
+    id === 'full'
+      ? a.chatWidthFull
+      : id === 'wide'
+        ? a.chatWidthWide
+        : id === 'narrow'
+          ? a.chatWidthNarrow
+          : a.chatWidthComfortable
 
   // A pointer held on the intensity slider when this overlay closes (Escape
   // mid-drag) never delivers its pointerup here, which would strand the peek
@@ -700,6 +722,30 @@ export function AppearanceSettings({ subpage }: AppearanceSettingsProps = {}) {
                 description={a.chatTextScaleDesc}
                 id={settingElementId(ids.chatTextScale)}
                 title={a.chatTextScaleTitle}
+              />
+
+              <ListRow
+                action={
+                  <SegmentedControl
+                    onChange={id => {
+                      triggerHaptic('selection')
+
+                      const preset = CHAT_COLUMN_WIDTH_PRESETS.find(option => option.id === id)
+
+                      if (preset) {
+                        setChatColumnWidth(preset.width)
+                      }
+                    }}
+                    options={CHAT_COLUMN_WIDTH_PRESETS.map(preset => ({
+                      id: preset.id,
+                      label: chatWidthPresetLabel(preset.id)
+                    }))}
+                    value={chatWidthPreset}
+                  />
+                }
+                description={a.chatWidthDesc}
+                id={settingElementId(ids.chatWidth)}
+                title={a.chatWidthTitle}
               />
 
               <div id={settingElementId(ids.chatFont)}>

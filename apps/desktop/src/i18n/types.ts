@@ -581,6 +581,8 @@ export interface Translations extends NoticeTranslations {
     resetHudLayout: string
     layoutEditor: string
     layoutEditorTitle: (modifier: string) => string
+    pinWindow: string
+    unpinWindow: string
   }
 
   keybinds: {
@@ -805,6 +807,13 @@ export interface Translations extends NoticeTranslations {
       reasoningCollapsedDesc: string
       chatTextScaleTitle: string
       chatTextScaleDesc: string
+      chatWidthTitle: string
+      chatWidthDesc: string
+      chatWidthFull: string
+      chatWidthWide: string
+      chatWidthComfortable: string
+      chatWidthNarrow: string
+      chatWidthDragHint: string
       uiScaleTitle: string
       uiScaleDesc: (percent: number) => string
       sessionDensityTitle: string
@@ -3963,6 +3972,21 @@ export interface Translations extends NoticeTranslations {
       copyPageUrl: string
       inspectElement: string
     }
+    selection: {
+      addToChat: string
+      askInSideChat: string
+    }
+  }
+
+  sideChat: {
+    title: string
+    description: string
+    questionLabel: string
+    questionPlaceholder: string
+    shareContext: string
+    start: string
+    open: string
+    failed: string
   }
 
   assistant: {

@@ -1,6 +1,6 @@
 import { useStore } from '@nanostores/react'
 import { atom, computed } from 'nanostores'
-import type { CSSProperties, ReactElement, PointerEvent as ReactPointerEvent } from 'react'
+import { type CSSProperties, type ReactElement, type PointerEvent as ReactPointerEvent, useEffect } from 'react'
 
 import { SessionDraftTitle } from '@/app/chat/session-draft-title'
 import { SessionStatusDot } from '@/app/chat/session-status-dot'
@@ -96,6 +96,7 @@ import { watchSessionPins } from '@/store/session-pin-sync'
 import { $botChatScopes } from '@/store/session-states'
 import { watchUnreadWriteGuard } from '@/store/session-unread-remote'
 import { $statusbarVisible } from '@/store/statusbar-prefs'
+import { applyAlwaysOnTopPreference } from '@/store/window-pin'
 import { isAuxiliaryWindow, isBrowserWindow, isHudWindow, isMainWindow } from '@/store/windows'
 
 import { BrowserPopoutShell } from '../chat/browser-popout-shell'
@@ -112,6 +113,7 @@ import {
   workspaceTabActions,
   WorkspaceTabMenu
 } from '../chat/session-tile'
+import { SideChatPrompt } from '../chat/side-chat-prompt'
 import { AppContextMenu } from '../context-menu/app-context-menu'
 import { usePresenceRoute } from '../hooks/use-presence-route'
 import { HudShell } from '../hud/hud-shell'
@@ -795,6 +797,16 @@ export function ContribController() {
 
   usePresenceRoute()
 
+  // A fresh BrowserWindow starts unpinned; the pin is a preference of the user's,
+  // not of the window, so it is re-applied whenever the main window boots. HUD
+  // and pop-out windows are out of scope: the HUD is always-on-top by design and
+  // must not be un-pinned by a preference that belongs to the main window.
+  useEffect(() => {
+    if (isMainWindow()) {
+      applyAlwaysOnTopPreference()
+    }
+  }, [])
+
   // HUD mode is the SAME app with its frame removed: the wiring (gateway,
   // sessions, streams, submit) mounts identically, and only the shell around
   // the chat surface differs. Branching here rather than at the window entry
@@ -830,6 +842,7 @@ export function ContribController() {
         {/* App-owned answer to a plugin's ctx.preview.executeJavaScript. Plugins
             run in every window kind, so each shell mounts it. */}
         <PluginPreviewConsentDialog />
+        <SideChatPrompt />
         <div
           className="flex h-full min-h-0 w-screen flex-col bg-(--ui-bg-chrome) text-(--ui-text-primary)"
           // Window-glass hook: this div and the sidebar-wrapper above it are
