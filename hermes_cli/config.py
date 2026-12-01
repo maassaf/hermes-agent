@@ -1380,20 +1380,17 @@ _ENV_REF_RE = re.compile(r"\${([^}]+)}")
 def _env_ref_lookup(name: str) -> Optional[str]:
     """Resolve the env var behind a ``${VAR}`` / ``${env:VAR}`` ref — plain ``os.environ`` outside
     a profile secret scope (legacy behavior for the default profile).
-
     Inside a scope (a multiplexed gateway turn, a secondary profile's config load, a cron job) the read goes
-    through ``agent.secret_scope.get_secret`` so the ref resolves against *that* profile's ``.env``: under
-    multiplexing a miss is a miss, never another profile's ``os.environ`` value (#84079 — every profile
-    "had" the default profile's ``${MATRIX_ACCESS_TOKEN}`` and fanned out). Same policy as
-    ``gateway.config._getenv`` and ``get_env_value``.
+    through ``agent.secret_scope.get_secret``: under multiplexing a miss is a miss, never another profile's
+    ``os.environ`` value (#84079). Unscoped under multiplexing, a served profile's ref (home override naming
+    another home) stays unexpanded like ``get_secret`` fails closed: an expanded launch value has no ref left
+    for the connect path to re-render under the owner's scope (#133044). Globals still read ``os.environ``.
     """
-    try:
-        from agent.secret_scope import current_secret_scope, get_secret as _get_secret
-    except Exception:
-        return os.environ.get(name)
-    if current_secret_scope() is None:
-        return os.environ.get(name)
-    return _get_secret(name)
+    from agent import secret_scope as ss
+    if ss.current_secret_scope() is None:
+        served = ss.is_multiplex_active() and not ss._is_global_env(name) and ss.override_names_routed_home()
+        return None if served else os.environ.get(name)
+    return ss.get_secret(name)
 
 
 def _env_expand_match(m: re.Match) -> str:
