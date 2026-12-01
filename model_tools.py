@@ -854,7 +854,7 @@ def handle_function_call(
     if not isinstance(function_args, dict):
         function_args = {}
     # Schema projection now happens inside registry.dispatch() so middleware
-    # can still rewrite arguments before they are validated at the handler.
+    # can still rewrite arguments before the final pre-handler boundary.
     trace = list(tool_request_middleware_trace or [])
     function_name = _LEGACY_TOOL_ALIASES.get(function_name, function_name)
     ids = CallIds(task_id, session_id, tool_call_id, turn_id, api_request_id, conversation_id)
