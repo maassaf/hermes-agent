@@ -183,6 +183,42 @@ class TestConsentPersistence:
             {"tools.override", "llm.model_override"}
         )
 
+    def test_install_consent_replaces_previous_grants_and_clears_their_legacy_gates(self, hermes_home):
+        # An install approval is the explicit set: what a reinstall review left unchecked is revoked,
+        # including the mirrored legacy gate, which the canonical check still honours on its own.
+        record_consent("capplug", ["tools.override", "llm.model_override"], ["tools.override", "llm.model_override"])
+        record_consent("capplug", ["llm.model_override"], ["tools.override", "llm.model_override"], replace=True)
+        entry = _read_cfg(hermes_home)["plugins"]["entries"]["capplug"]
+        assert entry["granted_capabilities"] == ["llm.model_override"]
+        assert entry["allow_tool_override"] is False
+        assert entry["llm"]["allow_model_override"] is True
+        assert granted_capabilities("capplug") == frozenset({"llm.model_override"})
+        assert plugin_capability_granted("capplug", "tools.override") is False
+        assert plugin_capability_granted("capplug", "llm.model_override") is True
+        record_consent("capplug", [], ["tools.override", "llm.model_override"], replace=True)
+        entry = _read_cfg(hermes_home)["plugins"]["entries"]["capplug"]
+        assert entry["granted_capabilities"] == []
+        assert entry["llm"]["allow_model_override"] is False
+        assert not granted_capabilities("capplug")
+
+
+    def test_install_consent_turns_off_a_hand_set_legacy_gate_left_unchecked(self, hermes_home):
+        # A legacy allow_* key written by hand was never a grant, yet the canonical check honours it.
+        # The install review shows that declared power unchecked, so it is turned off as well.
+        (hermes_home / "config.yaml").write_text(
+            "plugins:\n  entries:\n    capplug:\n      allow_tool_override: true\n", encoding="utf-8")
+        assert plugin_capability_granted("capplug", "tools.override") is True
+        record_consent("capplug", ["llm.model_override"], ["tools.override", "llm.model_override"], replace=True)
+        assert plugin_capability_granted("capplug", "tools.override") is False
+        assert plugin_capability_granted("capplug", "llm.model_override") is True
+
+    def test_install_consent_revokes_a_grant_the_manifest_no_longer_declares(self, hermes_home):
+        # The reinstalled manifest dropped a power that was granted before: its mirrored legacy gate
+        # must not keep it live once the grant list no longer names it.
+        record_consent("capplug", ["tools.override", "llm.model_override"], ["tools.override", "llm.model_override"])
+        record_consent("capplug", ["llm.model_override"], ["llm.model_override"], replace=True)
+        assert granted_capabilities("capplug") == frozenset({"llm.model_override"})
+        assert plugin_capability_granted("capplug", "tools.override") is False
 
     def test_declined_stays_off(self, hermes_home):
         # No record_consent call — nothing granted.
@@ -424,6 +460,22 @@ class TestConsentFlow:
         assert plugin_capability_granted("capplug", "tools.override") is False
         # No prompt was shown.
         console.input.assert_not_called()
+
+    def test_reconsent_prompt_keeps_earlier_grants(self, hermes_home):
+        # The prompt reviews the pending additions alone (update / enable), so accepting them must not
+        # revoke what was granted before; only an install review is the whole approval.
+        from hermes_cli.plugins_cmd import _run_capability_consent
+
+        record_consent("capplug", ["tools.override"], ["tools.override"])
+        console = self._console(["y"])
+        with patch("sys.stdin") as stdin, patch("sys.stdout") as stdout:
+            stdin.isatty.return_value = True
+            stdout.isatty.return_value = True
+            granted = _run_capability_consent(
+                console, "capplug", ["tools.override", "llm.model_override"], context="update"
+            )
+        assert granted is True
+        assert granted_capabilities("capplug") == frozenset({"tools.override", "llm.model_override"})
 
     def test_already_granted_skips_prompt(self, hermes_home):
         from hermes_cli.plugins_cmd import _run_capability_consent
