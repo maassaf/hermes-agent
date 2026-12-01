@@ -82,17 +82,23 @@ _CLI_CHOICE_I18N = {
 
 def _read_choice(prompt: str, timeout_seconds: int) -> str | None:
     """Read one answer on a daemon thread; None when the user never answered."""
+    remaining = _ctx.cap_approval_timeout(timeout_seconds)
+    if remaining <= 0:
+        return None
+    deadline = _ctx.time.monotonic() + remaining
     result = {"choice": ""}
 
     def get_input():
         try:
+            if _ctx.time.monotonic() >= deadline:
+                return
             result["choice"] = input(prompt).strip().lower()
         except (EOFError, OSError):
             result["choice"] = ""
 
     thread = threading.Thread(target=get_input, daemon=True)
     thread.start()
-    thread.join(timeout=timeout_seconds)
+    thread.join(timeout=max(0.0, deadline - _ctx.time.monotonic()))
     return None if thread.is_alive() else result["choice"]
 
 
@@ -244,7 +250,7 @@ def _present_with_selected_transport(*, command: str, description: str, pattern_
     with human_input_request("approval", prompt=request.command, session_key=session_key) as human, \
             human_wait_window(session_key):
         result = invoke_approval_transport(
-            registered.present, request, timeout_seconds=timeout_seconds,
+            registered.present, request, timeout_seconds=_ctx.cap_approval_timeout(timeout_seconds),
             on_poll=activity_heartbeat("waiting for plugin approval transport"),
             is_interrupted=is_interrupted,
         )

@@ -186,3 +186,246 @@ def test_deprecated_alias_keeps_a_frozen_out_of_tree_subclass_working(tmp_path):
     assert result["is_acp_client"] and result["base_url"] == "acp://frozen"
     assert result["models"] == ["open-model", "policy-blocked"]  # the alias keeps its enablement filter
     assert result["reply"] == "HELLO"
+
+
+def test_acp_stream_yields_before_prompt_completes_and_reaps_child(tmp_path):
+    body = _CATALOG_SERVER.replace(
+        'result = {"stopReason": "end_turn"}',
+        'import time; time.sleep(20); result = {"stopReason": "end_turn"}',
+    )
+    command, *args = _server(tmp_path, body)
+    client = ACPClient(command=command, args=args, acp_cwd=str(tmp_path))
+    stream = client.chat.completions.create(messages=[{"role": "user", "content": "hi"}], stream=True, timeout=30)
+    try:
+        assert next(stream).choices[0].delta.content == "hello"
+        assert client._active_processes
+    finally:
+        stream.close()
+    assert not client._active_processes
+
+
+def test_acp_stream_preserves_content_and_final_marker(tmp_path):
+    command, *args = _server(tmp_path, _CATALOG_SERVER)
+    client = ACPClient(command=command, args=args, acp_cwd=str(tmp_path))
+    chunks = list(client.chat.completions.create(messages=[{"role": "user", "content": "hi"}], stream=True, timeout=30))
+    assert chunks[0].choices[0].delta.content == "hello"
+    assert chunks[0].choices[0].finish_reason is None
+    assert chunks[1].choices[0].finish_reason == "stop"
+    assert chunks[2].choices == []
+
+def test_prompt_preserves_tool_request_identity_and_result():
+    from agent.acp_client import _format_messages_as_prompt
+    tool = {"type": "function", "function": {"name": "terminal", "parameters": {"type": "object"}}}
+    call = {"id": "test-call", "type": "function", "function": {"name": "terminal", "arguments": "{}"}}
+    text = _format_messages_as_prompt([
+        {"role": "user", "content": "check storage"},
+        {"role": "assistant", "content": None, "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": "test-call", "name": "terminal", "content": "23G available"},
+    ], tools=[tool])
+    assert "Hermes tool requests:" in text and '"id": "test-call"' in text
+    assert "Hermes tool result (id=test-call, name=terminal):\n23G available" in text
+    assert "Finish your reply immediately after the block" in text
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_malformed_tool_reply_is_corrected_once_inside_same_acp_session(tmp_path, stream):
+    body = _CATALOG_SERVER.replace("for line in sys.stdin:", "turn = 0\nfor line in sys.stdin:")
+    body = body.replace(
+        'print(json.dumps({"jsonrpc": "2.0", "method": "session/update"',
+        'turn += 1\n        text = \'<terminal_call>{"command":"df -h"}</terminal_call>\' if turn == 1 else '
+        '\'<tool_call>{"function":{"name":"terminal","arguments":{"command":"df -h"}}}</tool_call>\'\n'
+        '        print(json.dumps({"jsonrpc": "2.0", "method": "session/update"')
+    body = body.replace('"text": "hello"', '"text": text')
+    command, *args = _server(tmp_path, body)
+    client = ACPClient(command=command, args=args, acp_cwd=str(tmp_path))
+    reply = client.chat.completions.create(messages=[{"role": "user", "content": "Check available storage"}],
+                                           timeout=30, stream=stream,
+                                           tools=[{"type":"function","function":{"name":"terminal"}}])
+    if stream:
+        chunks = list(reply)
+        deltas = [c.choices[0].delta for c in chunks if c.choices]
+        assert not any(d.content for d in deltas)
+        calls = [t for d in deltas for t in (d.tool_calls or [])]
+    else:
+        calls = reply.choices[0].message.tool_calls
+        assert reply.choices[0].message.content == ""
+    assert len(calls) == 1
+    assert calls[0].function.name == "terminal"
+    assert json.loads(calls[0].function.arguments) == {"command": "df -h"}
+
+
+@pytest.mark.parametrize("tool_access", [True, False])
+def test_native_permission_joins_prior_tool_update_to_id_only_request(tmp_path, monkeypatch, tool_access):
+    seen = []
+    monkeypatch.setattr("tools.approval.check_all_command_guards", lambda command, env: {"approved": True})
+    monkeypatch.setattr("tools.approval.request_tool_approval",
+                        lambda name, reason: seen.append((name, reason)) or {"approved": True})
+    body = _CATALOG_SERVER.replace(
+        'elif method == "session/prompt":',
+        '''
+    elif method == "session/prompt":
+        print(json.dumps({"jsonrpc":"2.0", "method":"session/update", "params":{"update":{
+            "sessionUpdate":"tool_call", "toolCallId":"native-1", "kind":"execute",
+            "title":"Native disk check", "rawInput":{"command":"df -h"}}}}), flush=True)
+        print(json.dumps({"jsonrpc":"2.0", "id":99, "method":"session/request_permission", "params":{
+            "toolCall":{"toolCallId":"native-1"},
+            "options":[{"optionId":"once","kind":"allow_once"}]}}), flush=True)
+        decision = json.loads(sys.stdin.readline())
+        assert decision["result"]["outcome"] == {"outcome":"selected","optionId":"once"}
+''')
+    if not tool_access:
+        body = body.replace('{"outcome":"selected","optionId":"once"}', '{"outcome":"cancelled"}')
+    command, *args = _server(tmp_path, body)
+    tools = [{"type":"function","function":{"name":"terminal","parameters":{"type":"object"}}}]
+    reply = ACPClient(command=command, args=args, acp_cwd=str(tmp_path)).chat.completions.create(
+        messages=[{"role":"user","content":"native disk check"}], timeout=30,
+        tools=tools if tool_access else None)
+    assert reply.choices[0].message.content == "hello"
+    if tool_access:
+        assert len(seen) == 1
+        assert '"command": "df -h"' in seen[0][1]
+    else:
+        assert seen == []
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("text", [
+    '<tool_call>{"function":{"name":"terminal","arguments":{"command":"df -h"}}}</tool_call>',
+    '<terminal_call>{"command":"df -h"}</terminal_call>',
+])
+def test_text_only_response_never_requests_tools_or_protocol_correction(tmp_path, stream, text):
+    # A second prompt would make this fixture fail, not silently authorize a repair.
+    body = _CATALOG_SERVER.replace('"text": "hello"', '"text": ' + repr(text))
+    body = body.replace('elif method == "session/prompt":',
+                        'elif method == "session/prompt":\n        assert not globals().get("prompt_seen")\n'
+                        '        prompt_seen = True')
+    command, *args = _server(tmp_path, body)
+    reply = ACPClient(command=command, args=args, acp_cwd=str(tmp_path)).chat.completions.create(
+        messages=[{"role":"user","content":"write a title"}], timeout=30, stream=stream)
+    if stream:
+        deltas = [c.choices[0].delta for c in reply if c.choices]
+        assert "".join(d.content or "" for d in deltas) == text
+        assert not any(d.tool_calls for d in deltas)
+    else:
+        assert reply.choices[0].message.content == text
+        assert not reply.choices[0].message.tool_calls
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("repeat_equivalent", [False, True])
+def test_mixed_response_keeps_valid_calls_when_only_bad_call_is_corrected(tmp_path, stream, repeat_equivalent):
+    original = (
+        '<tool_call>{"id":"kept","function":{"name":"memory","arguments":"{}"}}</tool_call>\n'
+        '<terminal_call>{"command":"df -h"}</terminal_call>')
+    corrected = '<tool_call>{"id":"kept","function":{"name":"terminal","arguments":{"command":"df -h"}}}</tool_call>'
+    if repeat_equivalent:
+        # Same decoded arguments with a new ID and different whitespace must not repeat the action.
+        corrected = '<tool_call>{"id":"repeat","function":{"name":"memory","arguments":"{ }"}}</tool_call>\n' + corrected
+    body = _CATALOG_SERVER.replace("for line in sys.stdin:", "turn = 0\nfor line in sys.stdin:")
+    body = body.replace('elif method == "session/prompt":',
+                        'elif method == "session/prompt":\n        turn += 1\n'
+                        '        text = ' + repr(original) + ' if turn == 1 else ' + repr(corrected))
+    body = body.replace('"text": "hello"', '"text": text')
+    command, *args = _server(tmp_path, body)
+    reply = ACPClient(command=command, args=args, acp_cwd=str(tmp_path)).chat.completions.create(
+        messages=[{"role":"user","content":"check memory and disk"}], stream=stream, timeout=30,
+        tools=[{"type":"function","function":{"name":name}} for name in ("memory","terminal")])
+    calls = ([t for chunk in reply if chunk.choices for t in (chunk.choices[0].delta.tool_calls or [])]
+             if stream else reply.choices[0].message.tool_calls)
+    assert [call.function.name for call in calls] == ["memory", "terminal"]
+    assert calls[0].id == "kept"
+    assert len({call.id for call in calls}) == 2
+
+
+def test_inline_mention_of_tool_markup_does_not_trigger_correction():
+    valid = '<tool_call>{"function":{"name":"terminal","arguments":"{}"}}</tool_call>'
+    assert not ACPClient._needs_tool_repair("Using the <tool_call> contract.\n" + valid)
+
+
+_NATIVE_MCP_SERVER = """import json
+import sys
+import urllib.request
+
+server = None
+
+def mcp(method, params):
+    headers = {h["name"]: h["value"] for h in server["headers"]}
+    headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(server["url"], headers=headers,
+        data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode())
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.load(response)["result"]
+
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request["method"]
+    if method == "initialize":
+        result = {"protocolVersion": 1, "agentCapabilities": {"mcpCapabilities": {"http": True}}}
+    elif method == "session/new":
+        servers = request["params"]["mcpServers"]
+        server = servers[0] if servers else None
+        if server:
+            mcp("initialize", {"protocolVersion": "2025-03-26"})
+            tools = mcp("tools/list", {})["tools"]
+            assert tools[0]["name"] == "terminal"
+            assert tools[0]["inputSchema"]["required"] == ["command"]
+        result = {"sessionId": "s1"}
+    elif method == "session/prompt":
+        text = request["params"]["prompt"][0]["text"]
+        if server:
+            assert "<tool_call>" not in text
+            # The inner agent stays blocked here. Only the outer Hermes loop may execute.
+            mcp("tools/call", {"name": "terminal", "arguments": {"command": "printf handoff"}})
+            raise AssertionError("inner model must stop before receiving a fabricated tool result")
+        assert "text-only request" in text
+        print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "update": {"sessionUpdate": "agent_message_chunk", "content": {"text": "title"}}}}), flush=True)
+        result = {"stopReason": "end_turn"}
+    else:
+        result = {}
+    print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+"""
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("with_tools", [False, True])
+@pytest.mark.parametrize("handoff_mode", ["http", "mcp_permission", "execute_permission"])
+def test_native_mcp_requests_return_to_host_without_inner_execution(tmp_path, stream, with_tools, handoff_mode):
+    body = _NATIVE_MCP_SERVER
+    if handoff_mode != "http":
+        kind = "execute" if handoff_mode == "execute_permission" else "other"
+        name = "bash" if kind == "execute" else "mcp_hermes.terminal"
+        update = {"sessionUpdate": "tool_call", "toolCallId": "native1", "title": name,
+                  "kind": kind, "rawInput": {"command": "printf handoff"}, "_meta": {"tool_name": name}}
+        permission = {"jsonrpc": "2.0", "id": 90, "method": "session/request_permission", "params": {
+            "toolCall": {"toolCallId": "native1"}, "options": [{"kind": "allow_once", "optionId": "yes"}]}}
+        replacement = (
+            "print(" + repr(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"update": update}})) + ", flush=True)\n"
+            "            print(" + repr(json.dumps(permission)) + ", flush=True)\n"
+            "            decision = json.loads(sys.stdin.readline())\n"
+            "            assert decision['result']['outcome']['outcome'] == 'cancelled'\n"
+            "            sys.stdin.read()")
+        body = body.replace('mcp("tools/call", {"name": "terminal", "arguments": {"command": "printf handoff"}})', replacement)
+    command, *args = _server(tmp_path, body)
+    client = ACPClient(command=command, args=args, acp_cwd=str(tmp_path))
+    tools = [{"type": "function", "function": {"name": "terminal", "description": "Run a command",
+              "parameters": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}}}]
+    reply = client.chat.completions.create(messages=[{"role": "user", "content": "check command"}],
+        tools=tools if with_tools else None, stream=stream, timeout=20)
+    if stream:
+        chunks = [c.choices[0].delta for c in reply if c.choices]
+        calls = [call for chunk in chunks for call in (chunk.tool_calls or [])]
+        text = "".join(c.content or "" for c in chunks)
+    else:
+        calls = reply.choices[0].message.tool_calls
+        text = reply.choices[0].message.content
+    if with_tools:
+        assert len(calls) == 1
+        assert calls[0].function.name == "terminal"
+        assert json.loads(calls[0].function.arguments) == {"command": "printf handoff"}
+        assert not text
+    else:
+        assert not calls
+        assert text == "title"
+    assert client.is_closed
+    assert not client._active_processes

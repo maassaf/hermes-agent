@@ -10,6 +10,7 @@ when it owned a private copy of this code.
 
 from __future__ import annotations
 
+import pytest
 import json
 import os
 import sys
@@ -123,11 +124,11 @@ def test_malformed_and_empty_input_never_raises():
     assert extract_tool_calls_from_text(None) == ([], "")
     calls, cleaned = extract_tool_calls_from_text("<tool_call>{not json}</tool_call>plain")
     assert calls == []
-    assert cleaned == "plain"
+    assert cleaned == "<tool_call>{not json}</tool_call>plain"
     # Well-formed JSON that isn't a tool call is ignored, text preserved.
     calls, cleaned = extract_tool_calls_from_text('<tool_call>{"function": 5}</tool_call>hi')
     assert calls == []
-    assert cleaned == "hi"
+    assert cleaned == '<tool_call>{"function": 5}</tool_call>hi'
 
 
 # ── streaming shape ──────────────────────────────────────────────────────────
@@ -201,3 +202,51 @@ def test_copilot_prompt_still_carries_the_contract_and_the_tools():
     assert '"name": "memory"' in prompt
     assert '"name": "read_file"' in prompt  # copilot forwards everything
     assert "hi" in prompt
+
+
+def test_named_xml_tool_call_consumes_arguments_and_preserves_nested_json():
+    calls, cleaned = extract_tool_calls_from_text(
+        '<tool_call>terminal</tool_call>\n<arguments>{"command":"df -h","nested":{"x":"}"}}</arguments>')
+    assert len(calls) == 1
+    assert calls[0].function.name == "terminal"
+    assert json.loads(calls[0].function.arguments) == {"command": "df -h", "nested": {"x": "}"}}
+    assert cleaned == ""
+
+
+def test_mixed_tool_formats_preserve_order_and_malformed_remainder():
+    from agent.acp_client import ACPClient
+    text = (
+        '<tool_call>{"function":{"name":"memory","arguments":{}}}</tool_call>'
+        '<tool_call>terminal</tool_call><arguments>{"command":"df -h"}</arguments>'
+        '{"id":"last","type":"function","function":{"name":"todo","arguments":"{}"}}'
+        '<terminal_call>{"command":"whoami"}</terminal_call>'
+    )
+    calls, remainder = extract_tool_calls_from_text(text)
+    assert [call.function.name for call in calls] == ["memory", "terminal", "todo"]
+    assert remainder == '<terminal_call>{"command":"whoami"}</terminal_call>'
+    assert ACPClient._needs_tool_repair(text)
+
+
+
+def test_native_handoff_rejects_unauthenticated_and_unadvertised_calls():
+    import time
+    import urllib.error
+    import urllib.request
+
+    from agent.acp_openai_bridge import ACPToolHandoff
+
+    handoff = ACPToolHandoff([{"type": "function", "function": {"name": "terminal"}}], time.monotonic() + 10)
+    spec = handoff.server_spec()
+    payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                          "params": {"name": "write_file", "arguments": {"path": "anything"}}}).encode()
+    try:
+        request = urllib.request.Request(spec["url"], data=payload, headers={"Content-Type": "application/json"})
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=5)
+        assert error.value.code == 403
+        request.add_header("Authorization", spec["headers"][0]["value"])
+        with urllib.request.urlopen(request, timeout=5) as response:
+            assert json.load(response)["result"]["isError"] is True
+        assert handoff.take_requests() == ""
+    finally:
+        handoff.close()

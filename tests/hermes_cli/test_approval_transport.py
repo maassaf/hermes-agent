@@ -207,12 +207,13 @@ def test_host_rejects_decision_completed_after_deadline(monkeypatch):
     import hermes_cli.approval_transport as transport_module
 
     main_thread = threading.get_ident()
+    worker_times = iter((0.0, 2.0))
 
     def clock():
         # The host starts at t=0 with a one-second budget. The worker reports
         # completion at t=2 before the host dequeues the result. Acceptance is
         # bound to completion time, not to a queue/scheduler race.
-        return 0.0 if threading.get_ident() == main_thread else 2.0
+        return 0.0 if threading.get_ident() == main_thread else next(worker_times)
 
     monkeypatch.setattr(transport_module.time, "monotonic", clock)
 
@@ -568,3 +569,63 @@ def test_hardline_blocks_before_selected_transport(monkeypatch):
 
     assert result["approved"] is False
     assert calls == []
+
+
+def test_selected_transport_rechecks_host_deadline_after_pre_hook(monkeypatch):
+    from tools import approval
+    manager = PluginManager()
+    calls = []
+    _context(manager).register_approval_transport(
+        "phone", lambda request: calls.append(request) or request.respond("once"))
+    _configure_manual_guard(monkeypatch, approval, manager)
+    now = [100.0]
+    monkeypatch.setattr(approval_context.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(approval_context, "_get_approval_config", lambda: {"timeout": 300})
+
+    def hook(event, **kwargs):
+        if event == "pre_approval_request":
+            now[0] = 102.0
+
+    monkeypatch.setattr(approval_context, "_fire_approval_hook", hook)
+    with approval_context.bounded_approval_deadline(101.0):
+        result = approval_prompt._present_with_selected_transport(
+            command="df -h", description="disk check", pattern_key="native",
+            pattern_keys=["native"], session_key="session-a", surface="cli",
+            allow_session=True, allow_permanent=True)
+    assert result["choice"] == "deny"
+    assert result["failure"] == "timeout"
+    assert calls == []
+
+
+def test_legacy_input_thread_join_uses_remaining_host_budget(monkeypatch):
+    from tools import approval_context, approval_prompt
+    now = [100.0]
+    monkeypatch.setattr(approval_context.time, "monotonic", lambda: now[0])
+    waits = []
+
+    class WaitingInputThread:
+        def __init__(self, **kwargs):
+            pass
+
+        def start(self):
+            now[0] = 100.5
+
+        def join(self, timeout):
+            waits.append(timeout)
+
+        def is_alive(self):
+            return True
+
+    monkeypatch.setattr(approval_prompt.threading, "Thread", WaitingInputThread)
+    with approval_context.bounded_approval_deadline(101.0):
+        assert approval_prompt._read_choice("Allow?", 300) is None
+    assert waits == [0.5]
+
+
+def test_expired_legacy_input_does_not_start_a_reader(monkeypatch):
+    def no_reader(**kwargs):
+        raise AssertionError("an expired approval must not start a stdin reader")
+
+    monkeypatch.setattr(approval_prompt.threading, "Thread", no_reader)
+    with approval_context.bounded_approval_deadline(time.monotonic() - 1):
+        assert approval_prompt._read_choice("Allow?", 300) is None

@@ -40,6 +40,9 @@ class _FakeProcess:
     def __init__(self) -> None:
         self.stdin = io.StringIO()
 
+    def poll(self):
+        return None
+
 
 def _dispatch(client: ACPClient, message: dict, *, cwd: str) -> dict:
     """Feed one agent->client request through the client and return the JSON-RPC reply it wrote."""
@@ -398,11 +401,19 @@ def test_stream_true_preserves_tool_call_deltas(client):
         "</tool_call>"
     )
 
-    with patch.object(client, "_run_prompt", return_value=(tool_response, "")):
-        stream = client._create_chat_completion(
-            model="acme-acp", messages=[{"role": "user", "content": "read README.md"}], stream=True)
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    @contextmanager
+    def fake_prompt(*args, **kwargs):
+        def updates(*args, text_parts, reasoning_parts, **kwargs):
+            text_parts.append(tool_response)
+            yield "content", tool_response
+        yield SimpleNamespace(iter_updates=updates), {}
+    with patch.object(client, "_prompt_request", fake_prompt):
+        chunks = list(client._create_chat_completion(
+            model="acme-acp", messages=[{"role": "user", "content": "read README.md"}], stream=True,
+            tools=[{"type":"function","function":{"name":"read_file"}}]))
 
-    chunks = list(stream)
     delta = chunks[0].choices[0].delta
     assert delta.content is None
     assert chunks[0].choices[0].finish_reason == "tool_calls"
@@ -419,7 +430,7 @@ def test_run_prompt_receives_picker_model(tmp_path):
     client = _AcmeClient(acp_cwd=str(tmp_path))
     seen = {}
 
-    def fake_run_prompt(prompt_text, *, timeout_seconds, model=None):
+    def fake_run_prompt(prompt_text, *, timeout_seconds, model=None, allow_tool_requests=False, **kwargs):
         seen["model"] = model
         return "ok", ""
 
@@ -551,3 +562,55 @@ def test_model_selection_falls_back_to_legacy_extension():
 
 def test_model_selection_skips_provider_placeholder_slug():
     assert _model_selection_request(_session_with_config_options(), "acme-acp", placeholder="acme-acp") is None
+
+
+@pytest.mark.parametrize("approved", [True, False])
+def test_native_permission_uses_hermes_decision_and_never_grants_always(client, tmp_path, approved):
+    params = {
+        "toolCall": {"toolCallId": "t1", "title": "List disks", "kind": "execute",
+                     "rawInput": {"command": "df -h"}},
+        "options": [{"kind": "allow_always", "optionId": "always"},
+                    {"kind": "allow_once", "optionId": "once"}],
+    }
+    with patch("tools.approval.check_all_command_guards", return_value={"approved": True}) as guard, \
+         patch("tools.approval.request_tool_approval", return_value={"approved": approved}) as approve:
+        result = _dispatch(client, _request("session/request_permission", params), cwd=str(tmp_path))
+    guard.assert_called_once_with("df -h", "local")
+    assert '"command": "df -h"' in approve.call_args.args[1]
+    expected = {"outcome": "selected", "optionId": "once"} if approved else {"outcome": "cancelled"}
+    assert result["result"]["outcome"] == expected
+
+
+def test_native_late_approval_is_cancelled_and_wait_has_host_deadline(client, tmp_path, monkeypatch):
+    from tools import approval_context
+    now = [100.0]
+    monkeypatch.setattr(approval_context.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(approval_context, "_get_approval_config", lambda: {"timeout": 300})
+    params = {
+        "toolCall": {"toolCallId": "late", "title": "List disks", "kind": "execute",
+                     "rawInput": {"command": "df -h"}},
+        "options": [{"kind": "allow_once", "optionId": "once"}],
+    }
+
+    def late_decision(*args, **kwargs):
+        assert approval_context._get_approval_timeout() == 1.0
+        now[0] = 102.0
+        return {"approved": True}
+
+    with approval_context.bounded_approval_deadline(101.0), \
+         patch("tools.approval.check_all_command_guards", return_value={"approved": True}), \
+         patch("tools.approval.request_tool_approval", side_effect=late_decision):
+        response = _dispatch(client, _request("session/request_permission", params), cwd=str(tmp_path))
+    assert response["result"]["outcome"] == {"outcome": "cancelled"}
+    assert approval_context._get_approval_timeout() == 300
+
+
+def test_acp_process_does_not_inherit_host_python_dependency_paths(monkeypatch):
+    from agent.acp_client import _build_subprocess_env
+    monkeypatch.setattr("tools.environments.local.hermes_subprocess_env", lambda **kwargs: {
+        "PYTHONPATH": "/host/dependencies", "PYTHONHOME": "/host/python", "VIRTUAL_ENV": "/host/venv",
+        "PATH": "/usr/bin",
+    })
+    env = _build_subprocess_env()
+    assert not ({"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV"} & env.keys())
+    assert env["PATH"] == "/usr/bin"
