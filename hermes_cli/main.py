@@ -554,7 +554,7 @@ load_hermes_dotenv(project_env=PROJECT_ROOT / ".env")
 # .env value still wins — this is config.yaml fallback only. network.force_ipv4
 # is read from the same parse to avoid a second full load_config() (~17ms).
 _FORCE_IPV4_EARLY = False
-from hermes_cli.config_backend import config_exists
+from hermes_cli.config_backend import config_exists, run_refusing_ignored
 try:
     # The effective-config cache (shared raw parse with read_raw_config()) means this SAME parse
     # serves hermes_logging, hermes_time and later raw reads: 3-4 config.yaml parses become one.
@@ -3311,7 +3311,7 @@ def main():
 
     # A handler's int return code becomes the exit code (None = success).
     if hasattr(args, "func"):
-        rc = args.func(args)
+        rc = run_refusing_ignored(args.func, args)
         if isinstance(rc, int) and rc != 0:
             sys.exit(rc)
     else:

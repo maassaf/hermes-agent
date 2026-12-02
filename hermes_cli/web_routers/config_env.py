@@ -15,7 +15,7 @@ from hermes_cli.web_routers._common import (
     REDACTED_CREDENTIAL_WRITE_DETAIL, config_scoped_to_thread, http_failure,
     is_redacted_credential_preview, redacted_credential_preview, scoped_to_thread,
 )
-from hermes_cli.config_backend import CONFIG_MUTATION_LOCK, refusing_locked_omissions
+from hermes_cli.config_backend import CONFIG_MUTATION_LOCK, refuse_ignored_write, refusing_locked_omissions
 from hermes_cli.web_deps import late
 from hermes_cli.web_server_config import (
     _denormalize_config_from_web, _normalize_config_for_web, _schema_with_dynamic_provider_options,
@@ -865,6 +865,7 @@ def upsert_custom_endpoint(body: CustomEndpointUpdate, profile: Optional[str] = 
         # holds CONFIG_MUTATION_LOCK so a concurrent config autosave cannot
         # drop this write (or vice versa).
         with _config_profile_scope(profile), CONFIG_MUTATION_LOCK:
+            refuse_ignored_write()  # before the endpoint's key reaches .env
             cfg = load_config()
             providers = cfg.get("providers")
             created = _resolve_custom_endpoint_entry(

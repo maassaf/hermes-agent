@@ -23,7 +23,7 @@ from hermes_cli.web_server_memory import (
 )
 from hermes_cli.web_models import MemoryProviderConfigUpdate, MemoryProviderSetupRequest
 from hermes_cli.config_backend import CONFIG_MUTATION_LOCK
-from hermes_cli.web_routers._common import scoped_to_thread
+from hermes_cli.web_routers._common import refuse_ignored_config_write, scoped_to_thread
 from plugins.memory.config_schema import (
     STORAGE_FLAT_JSON, STORAGE_PROVIDER, ProviderConfigSchema, ProviderField, get_provider_config_schema,
 )
@@ -523,6 +523,7 @@ async def setup_memory_provider(name: str, body: MemoryProviderSetupRequest,
     _require_valid_memory_provider_name(name)
 
     def _run():
+        refuse_ignored_config_write()
         provider = _load_memory_provider(name)
         if provider is None and not _memory_provider_manifest(name):
             # No discoverable plugin directory -> no manifest that could declare
@@ -548,6 +549,7 @@ async def update_memory_provider_config(
     values = body.values or {}
 
     def _run():
+        refuse_ignored_config_write()
         if surface == "declared":
             declared = get_provider_config_schema(name)
             if declared is None:

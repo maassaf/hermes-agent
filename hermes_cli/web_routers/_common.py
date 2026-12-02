@@ -14,7 +14,8 @@ from typing import Any, Callable, Dict, Optional
 
 from fastapi import HTTPException
 
-from hermes_cli.config_backend import CONFIG_MUTATION_LOCK, ConfigLockedError, ConfigValueError, ConfigWriteError
+from hermes_cli.config_backend import (
+    CONFIG_MUTATION_LOCK, ConfigIgnoredError, ConfigLockedError, ConfigValueError, ConfigWriteError, refuse_ignored_write)
 from hermes_cli.web_deps import late
 from hermes_cli.web_server_profiles import _profile_cli_args
 
@@ -102,9 +103,18 @@ def config_refusal_http(exc: ConfigWriteError) -> Optional[HTTPException]:
     if isinstance(exc, ConfigValueError):
         status = 413 if exc.code in ("config_level_too_large", "config_body_too_large") else 400
         return HTTPException(status_code=status, detail=str(exc))
-    if exc.code == "config_version_conflict":
+    if exc.code == "config_version_conflict" or isinstance(exc, ConfigIgnoredError):
         return HTTPException(status_code=409, detail=str(exc))
     return None
+
+
+def refuse_ignored_config_write() -> None:
+    """The 409 a route raises before its first side effect (a ``.env`` key, a provider file) when
+    its config save would be refused: ``--ignore-user-config`` writes no config."""
+    try:
+        refuse_ignored_write()
+    except ConfigIgnoredError as exc:
+        raise config_refusal_http(exc) from exc
 
 
 @contextlib.contextmanager
