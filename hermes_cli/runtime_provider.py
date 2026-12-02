@@ -832,7 +832,7 @@ def _resolve_from_pool(provider: str, requested_provider: str, model_cfg: dict[s
     picked = choose_pool_key(pool, provider, model=target_model)
     if picked is None:
         return None
-    pool, entry = picked.pool, picked.entry
+    pool, entry = picked.pool, picked.entry  # a key-routed row is detected by ``pool.select``
     if credential_pool_matches_provider(pool, provider, base_url=_pool_entry_base_url(entry)):
         return _resolve_runtime_from_pool_entry(provider=provider, entry=entry, requested_provider=requested_provider,
                                                 model_cfg=model_cfg, pool=pool, target_model=target_model)

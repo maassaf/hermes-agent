@@ -45,7 +45,7 @@ def test_finished_higher_priority_probe_wins_when_yielded_last(zai_home, monkeyp
     import concurrent.futures as cf
     from hermes_cli.auth import detect_zai_endpoint
 
-    def lowest_priority_first(futures):
+    def lowest_priority_first(futures, timeout=None):
         cf.wait(futures)
         return reversed(list(futures))
 
@@ -75,6 +75,9 @@ def test_generic_pick_cached_by_the_old_order_is_probed_again(zai_home, monkeypa
     monkeypatch.setenv("GLM_API_KEY", key)
 
     assert auth.resolve_api_key_provider_credentials("zai")["base_url"] == expected
+    assert auth.resolve_api_key_provider_credentials("zai")["base_url"] == expected
+    # A new process (empty in-memory negative cache) does not repeat a failed probe within its TTL.
+    monkeypatch.setattr(zai_kimi, "_zai_probe_failed_until", {})
     assert auth.resolve_api_key_provider_credentials("zai")["base_url"] == expected
     assert len(detections) == (0 if cached_id.startswith("coding-") else 1)
 
