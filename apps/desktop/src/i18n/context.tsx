@@ -4,7 +4,6 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 
 import { getHermesConfigRecord, type HermesConfigRecord, retainConfigReadOrigin, saveHermesConfig } from '@/hermes'
 
-import { TRANSLATIONS } from './catalog'
 import {
   DEFAULT_LOCALE,
   isRtlLocale,
@@ -14,8 +13,11 @@ import {
   resolveInitialLocale
 } from './languages'
 import { $appLocaleVersion, normalizeLocaleId, resolveTranslations } from './registry'
-import { $requestedLocale, setRuntimeI18nLocale } from './runtime'
+import { $requestedLocale, getRuntimeI18nLocale, runtimeTranslations, setRuntimeI18nLocale } from './runtime'
+import { LOCALE_HINT_STORAGE_KEY, startupLocale } from './startup-locale'
 import type { Locale, Translations } from './types'
+
+export { LOCALE_HINT_STORAGE_KEY } from './startup-locale'
 
 export interface I18nConfigClient {
   getConfig: () => Promise<HermesConfigRecord>
@@ -67,6 +69,14 @@ function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error))
 }
 
+function writeLocaleHint(locale: Locale): void {
+  try {
+    window.localStorage.setItem(LOCALE_HINT_STORAGE_KEY, locale)
+  } catch {
+    // Quota or private mode: the hint is best-effort, nothing else depends on it.
+  }
+}
+
 export interface I18nContextValue {
   configLoadError: Error | null
   isLoadingConfig: boolean
@@ -81,10 +91,14 @@ const I18nContext = createContext<I18nContextValue>({
   configLoadError: null,
   isLoadingConfig: false,
   isSavingLocale: false,
-  locale: DEFAULT_LOCALE,
+  get locale() {
+    return getRuntimeI18nLocale()
+  },
   saveError: null,
   setLocale: async () => {},
-  t: TRANSLATIONS[DEFAULT_LOCALE]
+  get t() {
+    return runtimeTranslations()
+  }
 })
 
 export interface I18nProviderProps {
@@ -101,7 +115,15 @@ export function I18nProvider({
   initialLocale,
   scopeKey
 }: I18nProviderProps) {
-  const [locale, setLocaleState] = useState<Locale>(() => normalizeLocale(initialLocale))
+  // First frame without the async config read: an explicit prop (tests,
+  // embedded windows), then the stored hint, then the browser language. All
+  // are guesses the config read below confirms or corrects moments later.
+  const [locale, setLocaleState] = useState<Locale>(() =>
+    initialLocale !== undefined
+      ? normalizeLocale(initialLocale)
+      : startupLocale()
+  )
+
   const [isLoadingConfig, setIsLoadingConfig] = useState(false)
   const [isSavingLocale, setIsSavingLocale] = useState(false)
   const [configLoadError, setConfigLoadError] = useState<Error | null>(null)
@@ -188,7 +210,9 @@ export function I18nProvider({
 
           // A saved choice needs no machine probe and always takes precedence.
           if (isSupportedLocaleValue(saved)) {
-            setLocaleState(normalizeLocale(saved))
+            const next = normalizeLocale(saved)
+            setLocaleState(next)
+            writeLocaleHint(next)
 
             return
           }
@@ -260,6 +284,10 @@ export function I18nProvider({
         if (!result.ok) {
           throw new Error('Failed to save language')
         }
+
+        // Only a pick that persisted counts as authoritative for the next
+        // first paint; a rolled-back one leaves the previous hint in place.
+        writeLocaleHint(next)
       } catch (error) {
         const nextError = toError(error)
 
