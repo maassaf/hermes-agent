@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { test } from 'vitest'
+import { test, vi } from 'vitest'
 
 import {
   addWorktree,
@@ -649,5 +649,89 @@ test('gitBin=null degrades worktree reads and refuses mutations without spawning
     await assert.rejects(() => removeWorktree(dir, dir, {}, null), /git is not available/)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test.skipIf(process.platform === 'win32')(
+  'an interrupted checkout releases its worktree and can be retried',
+  async () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-interrupted-checkout-'))
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim()
+    const wrapper = path.join(repo, 'interruptible-git')
+
+    try {
+      await ensureGitRepo('git', repo)
+      fs.writeFileSync(path.join(repo, '.gitattributes'), 'slow.txt filter=interrupt\n')
+      fs.writeFileSync(path.join(repo, 'slow.txt'), 'tracked contents\n')
+      git('add', '.gitattributes', 'slow.txt')
+      git(...IDENT, 'commit', '-qm', 'checkout fixture')
+      git('branch', 'existing')
+      fs.writeFileSync(wrapper, '#!/bin/sh\nexport CHECKOUT_PARENT=$$\nexec git "$@"\n', { mode: 0o755 })
+
+      for (const options of [{ name: 'fresh', branch: 'fresh' }, { existingBranch: 'existing' }]) {
+        const branch = options.existingBranch || options.branch
+        // Git has registered the worktree and attached its branch by the time it smudges the file.
+        git('config', 'filter.interrupt.smudge', 'kill -KILL "$CHECKOUT_PARENT"; cat')
+        await assert.rejects(addWorktree(repo, options, wrapper))
+        assert.equal(fs.existsSync(path.join(repo, '.worktrees', branch)), false)
+        assert.equal((await listWorktrees(repo, 'git')).length, 1)
+        assert.equal(Boolean(git('branch', '--list', branch)), Boolean(options.existingBranch))
+
+        git('config', '--unset', 'filter.interrupt.smudge')
+        const result = await addWorktree(repo, options, 'git')
+        assert.equal(fs.readFileSync(path.join(result.path, 'slow.txt'), 'utf8'), 'tracked contents\n')
+        await removeWorktree(repo, result.path, {}, 'git')
+      }
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true })
+    }
+  }
+)
+
+test('a checkout started under a German locale records the initialization lock used by recovery', async () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-checkout-locale-'))
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' })
+
+  try {
+    await ensureGitRepo('git', repo)
+    fs.writeFileSync(path.join(repo, '.gitattributes'), 'probe.txt filter=probe eol=lf\n')
+    fs.writeFileSync(path.join(repo, 'probe.txt'), 'tracked\n')
+    git('add', '.gitattributes', 'probe.txt')
+    git(...IDENT, 'commit', '-qm', 'checkout locale fixture')
+    // Capture the lock while Git is writing files. Most CI images do not ship German translations.
+    git('config', 'filter.probe.smudge', 'echo "locale=$LC_ALL"; git worktree list --porcelain; cat')
+    vi.stubEnv('LC_ALL', 'de_DE.UTF-8')
+    vi.stubEnv('LANGUAGE', 'de')
+    const checkout = await addWorktree(repo, { name: 'localized' }, 'git')
+    const probe = fs.readFileSync(path.join(checkout.path, 'probe.txt'), 'utf8')
+    assert.match(probe, /^locale=C\r?$/m)
+    assert.match(probe, /^locked initializing\r?$/m)
+  } finally {
+    vi.unstubAllEnvs()
+    fs.rmSync(repo, { recursive: true, force: true })
+  }
+})
+
+test('concurrent adds with the same name each keep their own checkout', async () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-concurrent-checkout-'))
+
+  try {
+    await ensureGitRepo('git', repo)
+    const requests = ['first', 'second'].map(branch => addWorktree(repo, { branch, name: 'shared' }, 'git'))
+    const results = await Promise.allSettled(requests)
+    const paths = results.map(result => {
+      assert.equal(result.status, 'fulfilled')
+      const { path: checkout, branch } = result.value
+      assert.equal(
+        execFileSync('git', ['branch', '--show-current'], { cwd: checkout, encoding: 'utf8' }).trim(),
+        branch
+      )
+
+      return checkout
+    })
+
+    assert.equal(new Set(paths).size, 2)
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true })
   }
 })
